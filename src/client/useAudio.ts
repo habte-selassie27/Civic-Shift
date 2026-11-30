@@ -102,6 +102,7 @@ export const useAudio = () => {
   });
   const [ambientTick, setAmbientTick] = useState(0);
   const lastAudibleRef = useRef(DEFAULT_VOLUME);
+  const volumeRef = useRef(volume);
   const contextRef = useRef<AudioContext | null>(null);
   const noiseRef = useRef<AudioBuffer | null>(null);
   const layersRef = useRef<Map<AmbientLayer, LayerNodes> | null>(null);
@@ -113,6 +114,7 @@ export const useAudio = () => {
   });
 
   useEffect(() => {
+    volumeRef.current = volume;
     try {
       window.sessionStorage.setItem('civic-shift:volume', String(volume));
     } catch {
@@ -135,15 +137,24 @@ export const useAudio = () => {
       }
       layersRef.current = layers;
     }
+    const currentVolume = volumeRef.current;
     const mix = ambientMixFor(desiredRef.current);
     const hidden = typeof document !== 'undefined' && document.hidden;
     for (const layer of Object.keys(AMBIENT_LAYERS) as AmbientLayer[]) {
       const nodes = layers.get(layer);
       if (!nodes) continue;
-      const target = volume === 0 || hidden ? 0 : AMBIENT_LAYERS[layer].gain * mix[layer] * volume;
-      nodes.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.4);
+      const target = currentVolume === 0 || hidden ? 0 : AMBIENT_LAYERS[layer].gain * mix[layer] * currentVolume;
+      nodes.gain.gain.cancelScheduledValues(ctx.currentTime);
+      nodes.gain.gain.setValueAtTime(nodes.gain.gain.value, ctx.currentTime);
+      nodes.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
     }
-  }, [volume]);
+  }, []);
+
+  // Keep the live mix in sync whenever the volume changes.
+  useEffect(() => {
+    const ctx = contextRef.current;
+    if (ctx) applyAmbient(ctx);
+  }, [volume, applyAmbient]);
 
   const ensureContext = useCallback((force = false): AudioContext | null => {
     if (volume === 0 && !force) return null;
