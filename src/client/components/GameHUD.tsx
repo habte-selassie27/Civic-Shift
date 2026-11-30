@@ -1,0 +1,533 @@
+import { useEffect, useState } from 'react';
+import type { GameView } from '../../shared/api';
+import { DISTRICT_LABELS, RESOURCE_SHORT, SEVERITY_LABEL } from '../../shared/constants';
+import { CITY, DISTRICTS } from '../../shared/city';
+import { DOCTRINE_LABELS, ROLE_TOOL_LABELS, missionUnitType } from '../../shared/types';
+import type { DispatchDoctrine, Mission } from '../../shared/types';
+
+const STAGE_LABELS = {
+  locate: 'Inspect the problem',
+  deploy: 'Send a response unit',
+  stabilize: 'Finish the response',
+  repair: 'Repair the damage',
+} as const;
+
+const stageIndex = (mission: Mission): number =>
+  mission.stage === 'locate' ? 0 : mission.stage === 'deploy' ? 1 : mission.stage === 'stabilize' ? 2 : 3;
+
+export const TopBar = ({
+  view,
+  onPanel,
+  muted,
+  onToggleMute,
+  compact = false,
+}: {
+  readonly view: GameView;
+  readonly onPanel: (panel: 'report' | 'history' | 'standings' | 'help' | null) => void;
+  readonly muted: boolean;
+  readonly onToggleMute: () => void;
+  readonly compact?: boolean;
+}) => (
+  <header className="hud-top">
+    <div className="hud-top__brand">
+      <strong>CIVIC SHIFT</strong>
+      <span>Day {view.dayNumber} · {view.cycleId}</span>
+      <span className={`pill ${view.status === 'open' ? 'pill--open' : 'pill--closed'}`}>
+        {view.status === 'open' ? '● Shift live' : '◆ Resolved'}
+      </span>
+    </div>
+    {!compact && <div className="hud-top__stats">
+      <span className="hud-stat">AP <b>{view.player.actionPoints >= 99 ? '∞' : `${view.player.actionPoints}/${view.player.role === 'Emergency Commander' ? 4 : 3}`}</b></span>
+      {view.unlimitedActions && <span className="pill pill--open" title="QA installation: daily quotas are disabled for testing">QA · unlimited</span>}
+      <span className="hud-stat">Lv <b>{view.player.level}</b> {view.player.role}</span>
+      <span className="hud-stat">XP <b>{view.player.xp}</b></span>
+      <span className="hud-stat">Team <b>{view.resources.team}</b> · Kit <b>{view.resources.kit}</b> · Gen <b>{view.resources.generator}</b></span>
+      <span className="hud-stat"><b>{view.community.participants}</b> responders online</span>
+      <span className={`hud-stat${view.environment.waterStage === 'flooding' || view.environment.waterStage === 'critical' ? ' hud-stat--alert' : ''}`} title="Simulated river level — rises with rain and falls as crews mitigate flooding">
+        River <b>{view.environment.waterStage}</b> {view.environment.waterLevel}%
+      </span>
+      <span className="hud-stat" title={`${view.environment.timeOfDay} · ${view.environment.visibility} visibility · wind ${Math.round(view.environment.wind * 100)}%`}>
+        {view.environment.timeOfDay === 'night' ? '☾' : '☀'} {view.environment.timeOfDay}
+      </span>
+      {view.escalationLevel > 0 && (
+        <span className="pill pill--critical">⚠ Escalation {view.escalationLevel}/3</span>
+      )}
+      {view.evolutionLevel > 0 && (
+        <span className="pill pill--closed">Evolving ×{view.evolutionLevel}</span>
+      )}
+    </div>}
+    <div className="hud-top__actions">
+      {!compact && view.presence.length > 0 && (
+        <span className="presence-strip" aria-label="Active responders">
+          {view.presence.slice(0, 5).map((entry) => (
+            <span className="presence-chip" key={entry.username} title={`u/${entry.username} · ${entry.role}`}>
+              <span className="presence-dot" />{entry.username.slice(0, 10)}
+            </span>
+          ))}
+        </span>
+      )}
+      <button className="btn btn--small" onClick={onToggleMute} aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}>
+        {muted ? '🔇' : '🔊'}
+      </button>
+      {!compact && (
+        <>
+          <button className="btn btn--small" onClick={() => onPanel('report')}>Report</button>
+          <button className="btn btn--small" onClick={() => onPanel('history')}>History</button>
+          <button className="btn btn--small" onClick={() => onPanel('standings')}>Standings</button>
+          <button className="btn btn--small" onClick={() => onPanel('help')}>Help</button>
+        </>
+      )}
+    </div>
+  </header>
+);
+
+export const MissionBoard = ({
+  view,
+  selectedId,
+  onSelect,
+  onVote,
+  onFocusDistrict,
+  focusedDistrict,
+  busy,
+}: {
+  readonly view: GameView;
+  readonly selectedId: string | null;
+  readonly onSelect: (missionId: string, incidentId: string) => void;
+  readonly onVote: (directiveId: string) => void;
+  readonly onFocusDistrict: (districtId: string) => void;
+  readonly focusedDistrict: string | null;
+  readonly busy: boolean;
+}) => (
+  <aside className="hud-panel hud-panel--left" aria-label="Mission board">
+    <div className="card__head">
+      <h2>Active operations</h2>
+      <span className="card__hint">{view.missions.length} missions</span>
+    </div>
+    <p className="hud-brief">{view.scenario.tagline}</p>
+    <div className="district-strip" role="group" aria-label="District navigation">
+      {DISTRICTS.map((district) => (
+        <button
+          key={district.id}
+          className={`district-chip${focusedDistrict === district.id ? ' is-selected' : ''}`}
+          title={district.description}
+          onClick={() => onFocusDistrict(district.id)}
+        >
+          <span className="district-chip__dot" style={{ background: district.color }} />
+          {district.name}
+        </button>
+      ))}
+    </div>
+    <div className="mission-list" data-tutorial="missions">
+      {view.missions.map((mission) => {
+        const incident = view.incidents.find((item) => item.id === mission.incidentId);
+        if (!incident) return null;
+        const index = stageIndex(mission);
+        return (
+          <button
+            key={mission.id}
+            className={`mission-card${mission.id === selectedId ? ' is-selected' : ''}`}
+            onClick={() => onSelect(mission.id, incident.id)}
+            aria-pressed={mission.id === selectedId}
+          >
+            <span className="mission-card__top">
+              <span className="mission-card__title">
+                <strong>{mission.title}</strong>
+                {incident.enRouteCapacity > 0 && (
+                  <span
+                    className="mission-card__enroute"
+                    title={`${incident.enRouteCapacity} unit${incident.enRouteCapacity === 1 ? '' : 's'} en route`}
+                    aria-hidden="true"
+                  >
+                    🚚 {incident.enRouteCapacity}
+                  </span>
+                )}
+              </span>
+              <span className={`sev-${incident.severity}`}>{SEVERITY_LABEL[incident.severity]}</span>
+            </span>
+            <span className="mission-card__stage">{STAGE_LABELS[mission.stage]}</span>
+            <span className="mission-card__objective">
+              {mission.objectives.find((objective) => !objective.completed)?.label ??
+                'All objectives complete'}
+            </span>
+            <span className="mission-steps" aria-hidden="true">
+              {[0, 1, 2, 3].map((step) => (
+                <span key={step} className={step <= index ? 'is-done' : ''} />
+              ))}
+            </span>
+            <span className="mission-card__meta">
+              {mission.workUnits} work · {mission.contributors.length} people · {incident.committed}/{incident.demand} capacity
+              {incident.enRouteCapacity > 0 ? ` · +${incident.enRouteCapacity} en route` : ''}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+    <div className="hud-directive" data-tutorial="directive">
+      <strong>Community directive</strong>
+      <p className="card__hint">The winner adds +2 effective units at resolution. One vote per player.</p>
+      <div className="directive-mini">
+        {view.directives.options.map((option) => (
+          <button
+            key={option.id}
+            className={`choice${view.directives.myVote === option.id ? ' is-selected' : ''}`}
+            disabled={
+              busy ||
+              view.status !== 'open' ||
+              !view.player.signedIn ||
+              (!view.unlimitedActions && view.directives.myVote !== null)
+            }
+            onClick={() => onVote(option.id)}
+            title={option.description}
+          >
+            {option.label} ({view.directives.votes[option.id] ?? 0})
+          </button>
+        ))}
+      </div>
+    </div>
+  </aside>
+);
+
+export const InspectorPanel = ({
+  view,
+  incidentId,
+  buildingId,
+  onBuildingAction,
+  roadKey,
+  onRoadAction,
+  unitId,
+  busy,
+  onVehicleCancel,
+}: {
+  readonly view: GameView;
+  readonly incidentId: string | null;
+  readonly buildingId: string | null;
+  readonly onBuildingAction: (
+    action: 'survey' | 'repair-building' | 'evacuate',
+  ) => void;
+  readonly roadKey: string | null;
+  readonly onRoadAction: (action: 'close-road' | 'open-road' | 'repair-road') => void;
+  readonly unitId: string | null;
+  readonly busy: boolean;
+  readonly onVehicleCancel?: ((vehicleId: string) => void) | undefined;
+}) => {
+  const incident = view.incidents.find((item) => item.id === incidentId);
+  const building = buildingId
+    ? CITY.buildings.find((item) => item.id === buildingId)
+    : undefined;
+  const unit = unitId ? view.units.find((item) => item.id === unitId) : undefined;
+  const vehicle = unitId ? view.vehicles.find((item) => item.id === unitId) : undefined;
+  return (
+    <aside className="hud-panel hud-panel--right" aria-label="Inspector">
+      <div className="card__head">
+        <h2>{incident ? 'Incident' : vehicle ? 'Response unit' : unit ? 'Response unit' : building ? 'Building' : roadKey ? 'Road segment' : 'City inspector'}</h2>
+        <span className="card__hint">live state</span>
+      </div>
+      {incident ? (
+        <div className="inspector">
+          <h3>{incident.title}</h3>
+          <p className="card__hint">{incident.description}</p>
+          <div className="stat-row"><span>Severity</span><strong>{SEVERITY_LABEL[incident.severity]}</strong></div>
+          <div className="stat-row"><span>District</span><strong>{DISTRICT_LABELS[incident.district]}</strong></div>
+          <div className="stat-row"><span>Required unit</span><strong>{RESOURCE_SHORT[incident.resource]}</strong></div>
+          <div className="stat-row"><span>Capacity</span><strong>{incident.committed}/{incident.demand}</strong></div>
+          <div className="stat-row"><span>Landed capacity</span><strong>{incident.landedCapacity}</strong></div>
+          <div className="stat-row"><span>En-route crews</span><strong>{incident.enRouteCapacity > 0 ? `+${incident.enRouteCapacity}` : '0'}</strong></div>
+          {incident.enRouteCapacity > 0 && (
+            <p className="card__hint">
+              Resolution counts both landed work and crews still en route.
+            </p>
+          )}
+          <div className="stat-row"><span>Work units</span><strong>{view.missions.find((m) => m.incidentId === incident.id)?.workUnits ?? 0}</strong></div>
+          {incident.requires && <p className="card__hint">Requires a prerequisite mission stabilized first.</p>}
+        </div>
+      ) : building ? (
+        <div className="inspector">
+          <h3>{building.name}</h3>
+          <div className="stat-row"><span>District</span><strong>{DISTRICT_LABELS[building.district]}</strong></div>
+          <div className="stat-row"><span>Type</span><strong>{building.kind.replace(/_/g, ' ')}</strong></div>
+          <div className="stat-row"><span>Grid</span><strong>{building.x}, {building.y}</strong></div>
+          <div className="stat-row"><span>Population</span><strong>{building.population}</strong></div>
+          <div className="stat-row"><span>Structure health</span><strong>{building.health}</strong></div>
+          <div className="stat-row"><span>Importance</span><strong>{building.importance}/3</strong></div>
+          <div className="stat-row"><span>Vulnerability</span><strong>{building.vulnerability}/3</strong></div>
+          {(() => {
+            const state = view.buildingStates[building.id];
+            const linked = view.missions.find((item) => {
+              const related = view.incidents.find((incident) => incident.id === item.incidentId);
+              return related?.tile.x === building.x && related?.tile.y === building.y;
+            });
+            return (
+              <>
+                {state && (
+                  <>
+                    <div className="stat-row"><span>Surveyed</span><strong>{state.surveyed ? 'Yes' : 'No'}</strong></div>
+                    <div className="stat-row"><span>Live health</span><strong>{state.health}</strong></div>
+                  </>
+                )}
+                {linked && <div className="stat-row"><span>Worksite state</span><strong>{linked.condition}</strong></div>}
+              </>
+            );
+          })()}
+          <div className="dispatch-row" style={{ marginTop: 8 }}>
+            <button
+              className="btn btn--small"
+              disabled={busy || view.buildingStates[building.id]?.surveyed === true}
+              onClick={() => onBuildingAction('survey')}
+            >
+              Survey structure
+            </button>
+            <button
+              className="btn btn--small"
+              disabled={busy || view.buildingStates[building.id]?.surveyed !== true || view.resources.kit < 1}
+              onClick={() => onBuildingAction('repair-building')}
+            >
+              Repair with kit
+            </button>
+            <button className="btn btn--small" disabled={busy} onClick={() => onBuildingAction('evacuate')}>
+              Evacuate residents
+            </button>
+          </div>
+          {(() => {
+            const civilians = view.civilianState[building.district];
+            return civilians ? (
+              <div className="stat-row"><span>District at risk</span><strong>{civilians.atRisk} · evacuated {civilians.evacuated}</strong></div>
+            ) : null;
+          })()}
+        </div>
+      ) : vehicle ? (
+        <div className="inspector">
+          <h3>{vehicle.name}</h3>
+          <div className="stat-row"><span>Type</span><strong>{vehicle.type}</strong></div>
+          <div className="stat-row"><span>Status</span><strong>{vehicle.status}</strong></div>
+          <div className="stat-row"><span>Available</span><strong>{vehicle.available ? 'Yes' : 'No'}</strong></div>
+          <div className="stat-row"><span>Health</span><strong>{vehicle.health}</strong></div>
+          <div className="stat-row"><span>Position</span><strong>{vehicle.position.x.toFixed(1)}, {vehicle.position.y.toFixed(1)}</strong></div>
+          <div className="stat-row"><span>Road node</span><strong>{vehicle.currentNodeId ?? '—'}</strong></div>
+          <div className="stat-row"><span>Speed</span><strong>{vehicle.speed} t/s</strong></div>
+          <div className="stat-row"><span>Owner</span><strong>{vehicle.ownerKey}</strong></div>
+          <div className="stat-row"><span>Mission</span><strong>{vehicle.assignedMission ? (view.missions.find((m) => m.id === vehicle.assignedMission)?.title ?? vehicle.assignedMission) : 'None'}</strong></div>
+          <div className="stat-row"><span>Destination</span><strong>{vehicle.destination ? `${vehicle.destination.x.toFixed(1)}, ${vehicle.destination.y.toFixed(1)}` : '—'}</strong></div>
+          <div className="stat-row"><span>Route</span><strong>{vehicle.route.length} nodes</strong></div>
+          <div className="stat-row"><span>Phase</span><strong>{vehicle.phase}</strong></div>
+          {vehicle.route.length > 0 && <p className="card__hint">{vehicle.route.join(' → ')}</p>}
+          <button className="btn btn--small" disabled={busy || !vehicle.assignedMission} onClick={() => onVehicleCancel?.(vehicle.id)}>Cancel assignment</button>
+        </div>
+      ) : unit ? (
+        <div className="inspector">
+          <h3>{unit.type} unit</h3>
+          <div className="stat-row"><span>Status</span><strong>{unit.status}</strong></div>
+          <div className="stat-row"><span>Capacity</span><strong>{unit.units} units</strong></div>
+          <div className="stat-row"><span>Doctrine</span><strong>{unit.doctrine}</strong></div>
+          <div className="stat-row"><span>Route length</span><strong>{unit.route.length} tiles</strong></div>
+          <div className="stat-row"><span>ETA</span><strong>{new Date(unit.etaAt).toISOString().slice(11, 16)} UTC</strong></div>
+          <div className="stat-row"><span>Mission</span><strong>{view.missions.find((item) => item.id === unit.missionId)?.title ?? 'Assigned'}</strong></div>
+        </div>
+      ) : roadKey ? (
+        <div className="inspector">
+          <h3>Road {roadKey}</h3>
+          <div className="stat-row"><span>Status</span><strong>{view.roadStates[roadKey]?.blocked ? 'Closed' : 'Open'}</strong></div>
+          <div className="stat-row"><span>Health</span><strong>{view.roadStates[roadKey]?.health ?? 70}</strong></div>
+          <div className="dispatch-row" style={{ marginTop: 8 }}>
+            <button className="btn btn--small" disabled={busy || view.roadStates[roadKey]?.blocked} onClick={() => onRoadAction('close-road')}>Close</button>
+            <button className="btn btn--small" disabled={busy || !view.roadStates[roadKey]?.blocked} onClick={() => onRoadAction('open-road')}>Reopen</button>
+            <button className="btn btn--small" disabled={busy || view.resources.kit < 1} onClick={() => onRoadAction('repair-road')}>Repair (1 kit)</button>
+          </div>
+          <p className="card__hint">Closures immediately change vehicle routing.</p>
+        </div>
+      ) : (
+        <p className="empty">Click a building, road or incident beacon in the city to inspect it.</p>
+      )}
+      <div className="inspector__units">
+        <strong>Fleet readiness</strong>
+        {view.vehicles.length === 0 && view.units.length === 0 ? (
+          <p className="card__hint">No units deployed yet.</p>
+        ) : (
+          (() => {
+            const grouped = new Map<string, { total: number; ready: number }>();
+            for (const vehicle of view.vehicles) {
+              const entry = grouped.get(vehicle.type) ?? { total: 0, ready: 0 };
+              entry.total += 1;
+              if (vehicle.available && vehicle.status === 'available') entry.ready += 1;
+              grouped.set(vehicle.type, entry);
+            }
+            for (const unit of view.units) {
+              const entry = grouped.get(unit.type) ?? { total: 0, ready: 0 };
+              entry.total += 1;
+              grouped.set(unit.type, entry);
+            }
+            return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([type, entry]) => (
+              <div className="stat-row" key={type}>
+                <span>{type} · {entry.ready} ready</span>
+                <strong>×{entry.total}</strong>
+              </div>
+            ));
+          })()
+        )}
+      </div>
+    </aside>
+  );
+};
+
+export const ActionBar = ({
+  view,
+  mission,
+  doctrine,
+  effort,
+  onDoctrine,
+  onEffort,
+  onAction,
+  busy,
+  selectedVehicleId = null,
+}: {
+  readonly view: GameView;
+  readonly mission: Mission | null;
+  readonly doctrine: DispatchDoctrine;
+  readonly effort: number;
+  readonly onDoctrine: (value: DispatchDoctrine) => void;
+  readonly onEffort: (value: number) => void;
+  readonly onAction: (
+    action: 'inspect' | 'deploy' | 'work' | 'repair' | 'role-tool' | 'rescue' | 'fortify' | 'restore' | 'cancel-assignment',
+  ) => void;
+  readonly selectedVehicleId?: string | null;
+  readonly busy: boolean;
+}) => {
+  const [advanced, setAdvanced] = useState(false);
+  useEffect(() => { setAdvanced(false); }, [mission?.id]);
+  const ap = view.player.actionPoints;
+  const incident = mission ? view.incidents.find((i) => i.id === mission.incidentId) : null;
+  const available = incident ? view.resources[incident.resource] : 0;
+  const arrivedUnit = mission
+    ? view.units.some(
+        (unit) =>
+          unit.missionId === mission.id &&
+          Date.parse(unit.etaAt) <= Date.parse(view.serverNow),
+      )
+    : false;
+  const requiredType = incident ? missionUnitType(incident.category) : null;
+  const compatibleUnit = requiredType
+    ? view.vehicles.some(
+        (vehicle) =>
+          vehicle.available && vehicle.status === 'available' && vehicle.type === requiredType,
+      )
+    : false;
+  const supportAction: DispatchDoctrine =
+    incident && ['medical', 'shelter', 'flood', 'fire'].includes(incident.category)
+      ? 'rescue'
+      : incident && ['infrastructure', 'weather'].includes(incident.category)
+        ? 'fortify'
+        : 'restore';
+
+  const next: {
+    readonly action:
+      | 'inspect'
+      | 'deploy'
+      | 'work'
+      | 'repair'
+      | 'rescue'
+      | 'fortify'
+      | 'restore';
+    readonly label: string;
+    readonly disabled: boolean;
+    readonly reason: string;
+  } | null =
+    !mission
+      ? null
+      : mission.stage === 'locate'
+        ? { action: 'inspect' as const, label: '1. Inspect the problem', disabled: ap < 1 || busy, reason: 'No action points left today.' }
+        : mission.stage === 'deploy'
+          ? {
+              action: 'deploy' as const,
+              label: '2. Send a response unit',
+              disabled: ap < 1 || effort > available || !compatibleUnit || busy,
+              reason: !compatibleUnit ? 'No matching unit is available right now.' : effort > available ? 'Not enough capacity in the shared pool.' : 'No action points left today.',
+            }
+          : mission.stage === 'stabilize'
+            ? arrivedUnit
+              ? { action: 'work' as const, label: '3. Finish the objective', disabled: ap < 1 || busy, reason: 'No action points left today.' }
+              : {
+                  action: supportAction,
+                  label: '3. Reinforce the response',
+                  disabled: ap < 1 || effort > available || !compatibleUnit || busy,
+                  reason: !compatibleUnit ? 'No matching unit is available right now.' : 'Not enough capacity in the shared pool.',
+                }
+            : {
+                action: 'repair' as const,
+                label: '4. Repair the damage',
+                disabled: ap < 1 || view.resources.kit < 1 || busy,
+                reason: view.resources.kit < 1 ? 'No repair kits left.' : 'No action points left today.',
+              };
+
+  return (
+    <footer className="hud-actionbar" aria-label="Action bar" data-tutorial="actionbar">
+      <div className="hud-actionbar__context">
+        <strong>{mission ? mission.title : 'Pick one operation on the left'}</strong>
+        <span>{mission ? `Step ${stageIndex(mission) + 1} of 4 · ${STAGE_LABELS[mission.stage]}` : 'You only need to help with one incident.'}</span>
+      </div>
+
+      <div className="hud-guidance">
+        <span className="hud-guidance__label">YOUR NEXT STEP</span>
+        <button
+          className="btn btn--primary btn--guided"
+          disabled={!next || next.disabled}
+          onClick={() => next && onAction(next.action)}
+        >
+          {busy ? 'Working…' : next ? next.label : 'Select an operation'}
+        </button>
+        {next?.disabled && !busy && <span className="hud-guidance__reason">{next.reason}</span>}
+        <div className="mission-steps hud-guidance__steps" aria-hidden="true">
+          {[0, 1, 2, 3].map((step) => (
+            <span key={step} className={mission && step <= stageIndex(mission) ? 'is-done' : ''} />
+          ))}
+        </div>
+      </div>
+
+      <div className="hud-actionbar__controls">
+        <button className="btn btn--small" onClick={() => setAdvanced((value) => !value)}>
+          {advanced ? 'Hide options' : 'More options'}
+        </button>
+        {advanced && (
+          <>
+            <div className="choice-group" role="group" aria-label="Doctrine">
+              {(['rescue', 'fortify', 'restore'] as const).map((option) => (
+                <button
+                  key={option}
+                  className={`choice${doctrine === option ? ' is-selected' : ''}`}
+                  onClick={() => onDoctrine(option)}
+                >
+                  {DOCTRINE_LABELS[option]}
+                </button>
+              ))}
+            </div>
+            <div className="choice-group" role="group" aria-label="Units to send">
+              {[1, 2, 3].map((value) => (
+                <button
+                  key={value}
+                  className={`choice${effort === value ? ' is-selected' : ''}`}
+                  disabled={value > available}
+                  onClick={() => onEffort(value)}
+                >
+                  {value}u
+                </button>
+              ))}
+            </div>
+            <button
+              className="btn btn--small"
+              disabled={busy || !selectedVehicleId}
+              onClick={() => onAction('cancel-assignment')}
+            >
+              Cancel assignment
+            </button>
+            <button
+              className="btn btn--small"
+              disabled={busy || ap < 1 || (!view.unlimitedActions && view.player.roleToolCycle === view.cycleId)}
+              title={ROLE_TOOL_LABELS[view.player.role as keyof typeof ROLE_TOOL_LABELS] ?? ''}
+              onClick={() => onAction('role-tool')}
+            >
+              {view.player.role} tool
+            </button>
+          </>
+        )}
+      </div>
+    </footer>
+  );
+};
