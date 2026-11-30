@@ -179,6 +179,12 @@ Every incident declares a resource type, a partial-success threshold and a full-
 
 ## Daily content
 
+- **Production daily campaign:** every UTC date generates a persisted, deterministic challenge of **exactly 10 different incident types** — one from each of the ten categories in the 70-incident library. Every player on that date receives the same ten incidents.
+- The challenge is versioned and seeded from the date (`civic-shift:daily:v1:<cycleId>`). Refreshing or redeploying cannot change today's set; the next UTC date receives a different valid set. All ten IDs come from the 70-item library.
+- Every incident now has its own objective chain stored beside its visual spec, so a warehouse fire, bridge crack and shelter overflow no longer share the same generic steps.
+- Incidents 31–70 have fully authored bespoke visuals in both renderers; the shared recipe system remains only as a fallback for unknown future incident IDs.
+- A server-authoritative **shift timer** starts on a player's first action and appears in the HUD alongside a UTC reset countdown. Incident missions carry per-incident target response windows and status.
+- The **daily leaderboard** ranks players by server-calculated score at rollover, with deterministic tie-breaks on incidents resolved and response time. The HUD shows your live daily score and rank; Standings shows the top ten with resolved counts and response times.
 - Curated seven-day teaching arc: First Response → Broken Crossing → Hospital at Night → Water Warning → Wind and Wires → Flooded Market → Shelter Overflow.
 - Twenty-three hand-authored scenarios and 70 unique incident types, with varied resources, categories, dependencies, weather and map locations.
 - Cycle IDs are UTC dates (`YYYY-MM-DD`) derived from server time. Scenario choice after day seven uses a deterministic FNV-1a hash of the cycle ID with consecutive-duplicate avoidance.

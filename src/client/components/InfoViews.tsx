@@ -51,25 +51,27 @@ export const HistoryView = ({ view }: { readonly view: GameView }) => (
 
 export const StandingsView = ({ view }: { readonly view: GameView }) => (
   <section className="card">
-    <div className="card__head"><h2>Community standings</h2><span className="card__hint">Contribution points · all time</span></div>
+    <div className="card__head"><h2>Daily leaderboard</h2><span className="card__hint">UTC daily challenge · top 10</span></div>
     {view.leaderboard.length === 0 ? (
-      <p className="empty">No scores yet. Useful dispatches earn points when the day resolves.</p>
+      <p className="empty">No validated daily scores yet. Resolve incidents to enter the standings.</p>
     ) : (
       <table className="table">
-        <thead><tr><th>#</th><th>Contributor</th><th>Points</th></tr></thead>
+        <thead><tr><th>#</th><th>Responder</th><th>Score</th><th>Resolved</th><th>Time</th></tr></thead>
         <tbody>
           {view.leaderboard.map((entry, index) => (
             <tr key={`${entry.username}-${index}`}>
               <td className="tabular">{index + 1}</td>
               <td>{entry.username}{entry.username === view.player.username ? ' (you)' : ''}</td>
               <td className="tabular">{entry.score}</td>
+              <td className="tabular">{entry.resolved ?? 0}/10</td>
+              <td className="tabular">{Math.round((entry.responseMs ?? 0) / 60000)}m</td>
             </tr>
           ))}
         </tbody>
       </table>
     )}
     <p className="card__hint" style={{ marginTop: 12 }}>
-      Points are awarded by the server only for dispatches that stabilize or contain an incident.
+      Scores are calculated on the server at UTC rollover. Ties break on incidents resolved, then response time.
     </p>
   </section>
 );

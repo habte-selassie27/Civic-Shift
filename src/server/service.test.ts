@@ -9,12 +9,20 @@ import {
 } from './service';
 import { MemoryRepository } from './memory-repository';
 import type { GameSnapshot, TrustedIdentity } from '../shared/types';
+import { challengeIncidents, dailyChallengeFor } from '../shared/daily';
 
 const DAY_ONE = new Date('2026-11-27T12:00:00.000Z');
 const DAY_TWO = new Date('2026-11-28T12:00:00.000Z');
 const SCOPE = 'r/civictest';
 const ALPHA: TrustedIdentity = { playerKey: 'key-alpha', username: 'alpha' };
 const BETA: TrustedIdentity = { playerKey: 'key-beta', username: 'beta' };
+
+const CHALLENGE = dailyChallengeFor('2026-11-27');
+const CHALLENGE_INCIDENTS = challengeIncidents(CHALLENGE);
+const PRIMARY = CHALLENGE_INCIDENTS.find((incident) => incident.resource === 'team')!;
+const SECONDARY = CHALLENGE_INCIDENTS.find(
+  (incident) => incident.id !== PRIMARY.id && incident.resource === 'team',
+) ?? CHALLENGE_INCIDENTS[1]!;
 
 const ctx = (now: Date, identity: TrustedIdentity | null): ServiceContext => ({
   scope: SCOPE,
@@ -59,7 +67,7 @@ describe('service integration', () => {
     const result = await submitDispatch(
       repo,
       ctx(DAY_ONE, null),
-      dispatchRequest('riverside-flood', 'team', 'guest-dispatch'),
+      dispatchRequest(PRIMARY.id, 'team', 'guest-dispatch'),
     );
     expect(result).toMatchObject({ ok: false, error: 'UNAUTHENTICATED' });
   });
@@ -69,11 +77,11 @@ describe('service integration', () => {
     const result = await submitDispatch(
       repo,
       ctx(DAY_ONE, ALPHA),
-      dispatchRequest('riverside-flood', 'team', 'dispatch-alpha'),
+      dispatchRequest(PRIMARY.id, 'team', 'dispatch-alpha'),
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.myDispatch).toEqual({ incidentId: 'riverside-flood', resource: 'team' });
+    expect(result.value.myDispatch).toEqual({ incidentId: PRIMARY.id, resource: 'team' });
     expect(result.value.community.participants).toBe(1);
     expect(result.value.resources.team).toBe(4);
     expect(result.value.player.username).toBe('alpha');
@@ -84,13 +92,13 @@ describe('service integration', () => {
     const first = await submitDispatch(
       repo,
       ctx(DAY_ONE, ALPHA),
-      dispatchRequest('riverside-flood', 'team', 'replay-key'),
+      dispatchRequest(PRIMARY.id, 'team', 'replay-key'),
     );
     expect(first.ok).toBe(true);
     const replay = await submitDispatch(
       repo,
       ctx(DAY_ONE, BETA),
-      dispatchRequest('clinic-check', 'team', 'replay-key'),
+      dispatchRequest(SECONDARY.id, 'team', 'replay-key'),
     );
     expect(replay).toMatchObject({ ok: false, error: 'DUPLICATE_ACTION' });
     const view = await loadGame(repo, ctx(DAY_ONE, null));
@@ -117,7 +125,7 @@ describe('service integration', () => {
     const dispatch = await submitDispatch(
       repo,
       ctx(DAY_ONE, ALPHA),
-      dispatchRequest('riverside-flood', 'team', 'dispatch-alpha'),
+      dispatchRequest(PRIMARY.id, 'team', 'dispatch-alpha'),
     );
     expect(dispatch.ok).toBe(true);
   });
@@ -132,12 +140,12 @@ describe('service integration', () => {
       submitDispatch(
         repo,
         ctx(DAY_ONE, ALPHA),
-        dispatchRequest('riverside-flood', 'team', 'race-alpha'),
+        dispatchRequest(PRIMARY.id, 'team', 'race-alpha'),
       ),
       submitDispatch(
         repo,
         ctx(DAY_ONE, BETA),
-        dispatchRequest('clinic-check', 'team', 'race-beta'),
+        dispatchRequest(SECONDARY.id, 'team', 'race-beta'),
       ),
     ]);
     const successes = [first, second].filter((r) => r.ok).length;
@@ -154,12 +162,12 @@ describe('service integration', () => {
       submitDispatch(
         repo,
         ctx(DAY_ONE, ALPHA),
-        dispatchRequest('riverside-flood', 'team', 'tab-one'),
+        dispatchRequest(PRIMARY.id, 'team', 'tab-one'),
       ),
       submitDispatch(
         repo,
         ctx(DAY_ONE, ALPHA),
-        dispatchRequest('clinic-check', 'team', 'tab-two'),
+        dispatchRequest(SECONDARY.id, 'team', 'tab-two'),
       ),
     ]);
     expect([first.ok, second.ok].filter(Boolean)).toHaveLength(1);
@@ -212,7 +220,7 @@ describe('service integration', () => {
     await submitDispatch(
       repo,
       ctx(DAY_ONE, ALPHA),
-      dispatchRequest('riverside-flood', 'team', 'score-alpha'),
+      dispatchRequest(PRIMARY.id, 'team', 'score-alpha'),
     );
     await changeState(repo, (snapshot) => {
       snapshot.town.cycle.id = '2026-11-26';
@@ -229,7 +237,7 @@ describe('service integration', () => {
   it('rejects invalid cycle identifiers without mutating shared state', async () => {
     const repo = new MemoryRepository();
     const result = await submitDispatch(repo, ctx(DAY_ONE, ALPHA), {
-      ...dispatchRequest('riverside-flood', 'team', 'bad-cycle'),
+      ...dispatchRequest(PRIMARY.id, 'team', 'bad-cycle'),
       cycleId: 'not-a-date',
     });
     expect(result.ok).toBe(false);
@@ -290,7 +298,7 @@ describe('service integration', () => {
     await submitDispatch(
       repo,
       ctx(DAY_ONE, ALPHA),
-      dispatchRequest('riverside-flood', 'team', 'shared-a'),
+      dispatchRequest(PRIMARY.id, 'team', 'shared-a'),
     );
     const bAfter = await loadGame(repo, ctx(DAY_ONE, BETA));
     expect(bAfter.ok).toBe(true);

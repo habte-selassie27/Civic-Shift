@@ -21,7 +21,7 @@ import {
   escalationLevelFor,
   evolveCity,
   committedFor,
-  createTown,
+  createDailyTown,
   missionCapacityFor,
   needsResolution,
   playerView,
@@ -30,6 +30,7 @@ import {
 import type { EngineError } from '../shared/engine';
 import type { GameRepository } from '../shared/repository';
 import { FALLBACK_SCENARIO_ID, SCENARIO_BY_ID } from '../shared/scenarios';
+import { getScenario } from '../shared/engine';
 import { createFleet } from '../shared/world/vehicles';
 import { settleVehicles } from '../shared/world/dispatch';
 import { CITY_GRAPH } from '../shared/world/road-graph';
@@ -59,7 +60,7 @@ const error = <T>(code: EngineError): ApiResult<T> => ({
 });
 
 const freshSnapshot = (scope: string, now: Date): GameSnapshot => ({
-  town: createTown(scope, now).town,
+  town: createDailyTown(scope, now).town,
   players: {},
   leaderboard: {},
 });
@@ -79,7 +80,7 @@ const ensureState = async (
     // Migration: towns created before the operations update have no missions.
     // Rebuild them from the persisted scenario and start a fair new clock.
     if (snapshot.town.missions.length === 0) {
-      const scenario = SCENARIO_BY_ID.get(snapshot.town.cycle.scenarioId);
+      const scenario = getScenario(snapshot.town);
       if (scenario) {
         const migrated = structuredClone(snapshot);
         migrated.town.missions = createMissions(scenario);
@@ -101,7 +102,7 @@ const ensureState = async (
       return { ok: false, error: 'STATE_CONFLICT' };
     }
     if (snapshot.town.cycle.status === 'resolved') {
-      const advanced = advanceCycle(snapshot, ctx.now);
+      const advanced = advanceCycle(snapshot, ctx.now, true);
       if (advanced.advanced) {
         if (await repository.commit(ctx.scope, version, advanced.snapshot)) continue;
         return { ok: false, error: 'STATE_CONFLICT' };
@@ -116,7 +117,7 @@ const ensureState = async (
     }
     // Deterministically advance in-flight vehicles + apply shared consequences.
     {
-      const scenario = SCENARIO_BY_ID.get(snapshot.town.cycle.scenarioId);
+      const scenario = getScenario(snapshot.town);
       if (scenario) {
         const advanced = structuredClone(snapshot);
         const before = JSON.stringify(snapshot.town);
@@ -305,6 +306,10 @@ export const playerSummary = (
     username: identity?.username ?? 'Guest',
     signedIn: identity !== null,
     score: record?.score ?? 0,
+    dailyScore: record?.dailyScore ?? 0,
+    dailyResolved: record?.dailyResolved ?? 0,
+    dailyResponseMs: record?.dailyResponseMs ?? 0,
+    shiftStartedAt: record?.shiftStartedAt ?? null,
     xp: record?.xp ?? 0,
     level: Math.max(1, Math.floor((record?.xp ?? 0) / 60) + 1),
     role: record?.role ?? 'Responder',
@@ -339,9 +344,9 @@ export const buildView = (
   presence: readonly PresenceEntry[] = [],
 ): GameView => {
   const { town } = snapshot;
-  const configured = SCENARIO_BY_ID.get(town.cycle.scenarioId);
-  const fallback = SCENARIO_BY_ID.get(FALLBACK_SCENARIO_ID);
-  const scenario = configured ?? fallback;
+  const scenario = getScenario(town)
+    ?? SCENARIO_BY_ID.get(town.cycle.scenarioId)
+    ?? SCENARIO_BY_ID.get(FALLBACK_SCENARIO_ID);
   if (!scenario) throw new Error('No playable scenario is available');
   const identity = ctx.identity;
   const mine = identity
@@ -383,10 +388,25 @@ export const buildView = (
     severity: town.missions.find((m) => m.incidentId === incident.id)?.runtimeSeverity ?? incident.severity,
   }));
 
-  const leaderboard = Object.entries(snapshot.leaderboard)
-    .map(([key, score]) => ({ username: snapshot.players[key]?.username ?? 'redditor', score }))
-    .sort((a, b) => b.score - a.score || a.username.localeCompare(b.username))
-    .slice(0, 10);
+  const ranked = Object.entries(snapshot.leaderboard)
+    .map(([key, score]) => ({
+      key,
+      username: snapshot.players[key]?.username ?? 'redditor',
+      score,
+      resolved: snapshot.players[key]?.dailyResolved ?? 0,
+      responseMs: snapshot.players[key]?.dailyResponseMs ?? 0,
+    }))
+    .sort((a, b) => b.score - a.score
+      || b.resolved - a.resolved
+      || a.responseMs - b.responseMs
+      || a.username.localeCompare(b.username));
+  const myRank = identity ? ranked.findIndex((entry) => entry.key === identity.playerKey) + 1 : 0;
+  const leaderboard = ranked.slice(0, 10).map((entry) => ({
+    username: entry.username,
+    score: entry.score,
+    resolved: entry.resolved,
+    responseMs: entry.responseMs,
+  }));
 
   const activity: ActivityEntry[] = [...town.contributions]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -411,6 +431,12 @@ export const buildView = (
     cycleId: town.cycle.id,
     dayNumber: town.cycle.dayNumber,
     status: town.cycle.status,
+    challenge: town.challenge ?? null,
+    shiftElapsedMs: identity?.playerKey
+      ? Math.max(0, ctx.now.getTime() - (snapshot.players[identity.playerKey]?.shiftStartedAt
+        ? Date.parse(snapshot.players[identity.playerKey]!.shiftStartedAt!)
+        : ctx.now.getTime()))
+      : 0,
     serverNow: ctx.now.toISOString(),
     scenario: {
       id: scenario.id,
@@ -443,6 +469,7 @@ export const buildView = (
     },
     myDispatch: mine ? { incidentId: mine.incidentId, resource: mine.resource } : null,
     player: playerSummary(snapshot, identity),
+    myRank: myRank > 0 ? myRank : null,
     report: town.lastReport,
     milestones: [...town.milestones],
     history: [...town.history],

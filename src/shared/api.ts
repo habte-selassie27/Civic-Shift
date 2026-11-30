@@ -9,6 +9,7 @@ import type {
   Mission,
   PresenceEntry,
   CycleSummary,
+  DailyChallenge,
   DailyReport,
   DirectiveOption,
   DistrictId,
@@ -58,6 +59,10 @@ export type PlayerView = {
   readonly username: string;
   readonly signedIn: boolean;
   readonly score: number;
+  readonly dailyScore?: number;
+  readonly dailyResolved?: number;
+  readonly dailyResponseMs?: number;
+  readonly shiftStartedAt?: string | null;
   readonly xp: number;
   readonly level: number;
   readonly role: string;
@@ -75,6 +80,8 @@ export type GameView = {
   readonly cycleId: string;
   readonly dayNumber: number;
   readonly status: 'open' | 'resolved';
+  readonly challenge?: DailyChallenge | null;
+  readonly shiftElapsedMs?: number;
   readonly serverNow: string;
   readonly scenario: {
     readonly id: string;
@@ -110,7 +117,13 @@ export type GameView = {
   readonly report: DailyReport | null;
   readonly milestones: readonly string[];
   readonly history: readonly CycleSummary[];
-  readonly leaderboard: readonly { readonly username: string; readonly score: number }[];
+  readonly myRank?: number | null;
+  readonly leaderboard: readonly {
+    readonly username: string;
+    readonly score: number;
+    readonly resolved?: number;
+    readonly responseMs?: number;
+  }[];
   readonly community: {
     readonly participants: number;
     readonly dispatches: number;

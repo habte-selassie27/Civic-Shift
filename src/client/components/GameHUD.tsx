@@ -15,6 +15,34 @@ const STAGE_LABELS = {
 const stageIndex = (mission: Mission): number =>
   mission.stage === 'locate' ? 0 : mission.stage === 'deploy' ? 1 : mission.stage === 'stabilize' ? 2 : 3;
 
+const formatClock = (ms: number): string => {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+    : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+};
+
+const ShiftClock = ({ startedAt, closesAt }: {
+  readonly startedAt: string | null | undefined;
+  readonly closesAt: string | undefined;
+}) => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const elapsed = startedAt ? Math.max(0, now - Date.parse(startedAt)) : 0;
+  const remaining = closesAt ? Math.max(0, Date.parse(closesAt) - now) : 0;
+  return (
+    <span className="hud-stat hud-stat--timer" title="Server-authoritative shift timer and UTC daily reset">
+      ⏱ <b>{formatClock(elapsed)}</b> · reset {formatClock(remaining)}
+    </span>
+  );
+};
+
 export const TopBar = ({
   view,
   onPanel,
@@ -37,6 +65,10 @@ export const TopBar = ({
       </span>
     </div>
     {!compact && <div className="hud-top__stats">
+      <ShiftClock startedAt={view.player.shiftStartedAt} closesAt={view.challenge?.closesAt} />
+      <span className="hud-stat" title="Incidents resolved or contained today">Shift <b>{view.missions.filter((mission) => mission.completed).length}/{view.missions.length}</b></span>
+      <span className="hud-stat">Daily <b>{view.player.dailyScore ?? 0}</b> pts</span>
+      {view.myRank != null && <span className="hud-stat" title="Your position on today's validated leaderboard">Rank <b>#{view.myRank}</b></span>}
       <span className="hud-stat">AP <b>{view.player.actionPoints >= 99 ? '∞' : `${view.player.actionPoints}/${view.player.role === 'Emergency Commander' ? 4 : 3}`}</b></span>
       {view.unlimitedActions && <span className="pill pill--open" title="QA installation: daily quotas are disabled for testing">QA · unlimited</span>}
       <span className="hud-stat">Lv <b>{view.player.level}</b> {view.player.role}</span>
@@ -101,7 +133,7 @@ export const MissionBoard = ({
   <aside className="hud-panel hud-panel--left" aria-label="Mission board">
     <div className="card__head">
       <h2>Active operations</h2>
-      <span className="card__hint">{view.missions.length} missions</span>
+      <span className="card__hint">{view.missions.filter((mission) => mission.completed).length}/{view.missions.length} resolved</span>
     </div>
     <p className="hud-brief">{view.scenario.tagline}</p>
     <div className="district-strip" role="group" aria-label="District navigation">

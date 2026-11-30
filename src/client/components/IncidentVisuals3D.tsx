@@ -865,13 +865,69 @@ const SignalModel = ({ variant, height }: { readonly variant: NonNullable<Incide
   </group>
 );
 
+/** Incidents 31–70 share effect presets, but each gets a bespoke geometric
+ * accent so it has its own recognisable silhouette in the 3D city. */
+const BespokeAccents3D = ({ kind, height }: {
+  readonly kind: IncidentVisualKind;
+  readonly height: number;
+}) => {
+  switch (kind) {
+    case 'grid-cascade': return <group>{[-0.3, 0, 0.3].map((x) => <mesh key={x} position={[x, height * 0.5, 0.42]}><planeGeometry args={[0.16, height * 0.7]} /><meshBasicMaterial color="#12202c" transparent opacity={0.7} depthTest={false} /></mesh>)}</group>;
+    case 'transformer-explosion': return <group><mesh position={[0, 0.3, 0.2]}><boxGeometry args={[0.4, 0.25, 0.3]} /><meshStandardMaterial color="#2f2822" /></mesh><Sparks position={[0, 0.5, 0.2]} count={8} spread={0.4} /></group>;
+    case 'hospital-generator-failure': return <group><mesh position={[0.4, 0.2, 0.2]}><boxGeometry args={[0.2, 0.4, 0.2]} /><meshStandardMaterial color="#5c6870" /></mesh><mesh position={[0.4, 0.45, 0.2]}><sphereGeometry args={[0.04, 8, 8]} /><meshStandardMaterial color="#ff5d5d" emissive="#ff4444" emissiveIntensity={1.6} /></mesh></group>;
+    case 'avenue-blackout': return <group>{[-0.4, 0, 0.4].map((x) => <mesh key={x} position={[x, 0.5, 0.2]}><cylinderGeometry args={[0.02, 0.02, 0.7, 6]} /><meshStandardMaterial color="#3a4650" /></mesh>)}</group>;
+    case 'solar-array-damage': return <group>{[-0.25, 0.25].map((x) => <mesh key={x} position={[x, 0.2, 0.2]} rotation={[0.4, 0, 0.2]}><boxGeometry args={[0.3, 0.02, 0.25]} /><meshStandardMaterial color="#7bb7e8" metalness={0.5} /></mesh>)}</group>;
+    case 'treatment-contamination': return <group><mesh position={[0, 0.2, 0.2]}><cylinderGeometry args={[0.2, 0.2, 0.4, 12]} /><meshStandardMaterial color="#6f8a6a" transparent opacity={0.8} /></mesh><mesh position={[0, 0.44, 0.2]}><cylinderGeometry args={[0.21, 0.21, 0.04, 12]} /><meshStandardMaterial color="#b6c9a2" /></mesh></group>;
+    case 'pump-station-failure': return <group><mesh position={[0, 0.2, 0.2]}><boxGeometry args={[0.5, 0.2, 0.3]} /><meshStandardMaterial color="#5c6870" /></mesh><mesh position={[0, 0.42, 0.2]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.08, 0.08, 0.44, 8]} /><meshStandardMaterial color="#4a565e" /></mesh></group>;
+    case 'reservoir-valve-burst': return <group><mesh position={[0, 0.2, 0.2]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.07, 0.07, 0.6, 8]} /><meshStandardMaterial color="#6b6259" /></mesh><mesh position={[0, 0.35, 0.2]}><torusGeometry args={[0.12, 0.025, 6, 12]} /><meshStandardMaterial color="#d9a28c" /></mesh></group>;
+    case 'turbid-tap-water': return <group>{[-0.2, 0.2].map((x) => <mesh key={x} position={[x, 0.3, 0.42]}><boxGeometry args={[0.14, 0.3, 0.04]} /><meshStandardMaterial color="#6f8a6a" transparent opacity={0.8} /></mesh>)}</group>;
+    case 'dry-fire-hydrant': return <group><mesh position={[0, 0.18, 0.2]}><cylinderGeometry args={[0.08, 0.1, 0.36, 10]} /><meshStandardMaterial color="#b23c38" /></mesh><Drips position={[0, 0.1, 0.3]} count={3} width={0.04} /></group>;
+    case 'brown-water-main': return <group><mesh position={[0, 0.12, 0.2]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.05, 0.05, 0.5, 8]} /><meshStandardMaterial color="#6b6259" /></mesh><WaterJet position={[0.12, 0.14, 0.2]} height={0.5} color="#a4643f" /></group>;
+    case 'filtration-bed-damage': return <group><mesh position={[0, 0.12, 0.2]}><boxGeometry args={[0.5, 0.2, 0.35]} /><meshStandardMaterial color="#6f8a6a" /></mesh><mesh position={[0, 0.26, 0.2]}><boxGeometry args={[0.54, 0.04, 0.4]} /><meshStandardMaterial color="#4f5a43" /></mesh></group>;
+    case 'thunderstorm-front': return <group><DenseSmoke position={[0, height + 1, 0]} enabled heavy /><Line points={[[-0.3, height + 0.8, 0], [-0.1, height + 0.5, 0], [0.1, height + 0.7, 0], [0.3, height + 0.45, 0]]} color="#ffe4a3" lineWidth={2.6} /></group>;
+    case 'heavy-rain-warning': return <group>{[-0.3, 0, 0.3].map((x) => <Line key={x} points={[[x, 1, 0], [x - 0.05, 0.1, 0]]} color="#9fc6dd" lineWidth={1.2} dashed dashSize={0.12} gapSize={0.1} />)}</group>;
+    case 'heatwave': return <group><mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[0.5, 24]} /><meshStandardMaterial color="#f2c46a" transparent opacity={0.25} /></mesh></group>;
+    case 'high-wind-event': return <group><Line points={[[-0.5, 0.7, 0], [0, 0.75, 0], [0.5, 0.68, 0]]} color="#c9d6dc" lineWidth={1.6} dashed dashSize={0.14} gapSize={0.08} /><Debris position={[0.4, 0, 0]} count={8} spread={0.5} /></group>;
+    case 'dense-fog-bank': return <group><DenseSmoke position={[0, 0.4, 0]} enabled heavy={false} /><DenseSmoke position={[0.3, 0.2, 0.2]} enabled heavy={false} /></group>;
+    case 'hailstorm': return <group><Sparks position={[0, 0.6, 0]} count={14} spread={0.5} /><mesh position={[0, 0.05, 0.2]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[0.4, 16]} /><meshStandardMaterial color="#bfe8ff" transparent opacity={0.4} /></mesh></group>;
+    case 'ice-storm': return <group><Line points={[[-0.45, height * 0.7, 0], [0, height * 0.72, 0], [0.45, height * 0.68, 0]]} color="#dff1f5" lineWidth={2.2} /><mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[0.5, 24]} /><meshStandardMaterial color="#bfe8ff" transparent opacity={0.35} metalness={0.4} /></mesh></group>;
+    case 'shelter-overflow': return <group><mesh position={[0, 0.2, 0.42]}><boxGeometry args={[0.5, 0.3, 0.06]} /><meshStandardMaterial color="#d9a28c" /></mesh><Crowd position={[0, 0, 0.6]} count={7} alarm /></group>;
+    case 'temporary-shelter-collapse': return <group><mesh position={[0, 0.18, 0.2]} rotation={[0.5, 0, 0.3]}><planeGeometry args={[0.6, 0.4]} /><meshStandardMaterial color="#b9ae98" side={THREE.DoubleSide} /></mesh><Debris position={[0, 0, 0.3]} count={8} spread={0.4} /></group>;
+    case 'evacuation-route-blocked': return <group><BlockedRouteBarriers /><Crowd position={[0.4, 0, 0.5]} count={5} alarm /></group>;
+    case 'school-lockdown': return <group><mesh position={[0, height * 0.7, 0.46]}><planeGeometry args={[0.4, 0.16]} /><meshBasicMaterial color="#3a2a12" /></mesh><Crowd position={[0, 0, 0.35]} count={3} /></group>;
+    case 'nursing-home-evacuation': return <group><mesh position={[0, 0.12, 0.4]}><boxGeometry args={[0.34, 0.18, 0.2]} /><meshStandardMaterial color="#dfe8ea" /></mesh><Crowd position={[0.4, 0, 0.5]} count={5} alarm /></group>;
+    case 'displaced-families-arrival': return <group><Crowd position={[0, 0, 0.5]} count={8} /><mesh position={[0, 0.3, 0.42]}><boxGeometry args={[0.4, 0.2, 0.05]} /><meshStandardMaterial color="#d8cbb0" /></mesh></group>;
+    case 'night-cold-exposure': return <group><Crowd position={[0, 0, 0.4]} count={6} alarm /><mesh position={[0, 0.1, 0.55]}><boxGeometry args={[0.5, 0.06, 0.2]} /><meshStandardMaterial color="#b9c6cd" /></mesh></group>;
+    case 'cell-tower-down': return <group><mesh position={[0, height * 0.5, 0]} rotation={[0, 0, 0.4]}><cylinderGeometry args={[0.03, 0.05, height, 6]} /><meshStandardMaterial color="#8fa2aa" /></mesh><mesh position={[0.2, 0.1, 0.2]}><sphereGeometry args={[0.05, 8, 8]} /><meshStandardMaterial color="#ff5d5d" emissive="#ff4444" emissiveIntensity={1.4} /></mesh></group>;
+    case 'emergency-radio-failure': return <group><mesh position={[0, 0.3, 0.42]}><boxGeometry args={[0.34, 0.2, 0.1]} /><meshStandardMaterial color="#26323a" /></mesh><Line points={[[-0.2, 0.7, 0.4], [0, 0.85, 0.4], [0.2, 0.7, 0.4]]} color="#7bb7e8" lineWidth={1.4} dashed dashSize={0.08} gapSize={0.06} /></group>;
+    case 'fiber-cut': return <group><mesh position={[0, 0.04, 0.2]} rotation={[-Math.PI / 2, 0, 0]}><ringGeometry args={[0.18, 0.28, 16]} /><meshBasicMaterial color="#c9bda4" side={THREE.DoubleSide} /></mesh><Line points={[[-0.3, 0.06, 0.2], [-0.05, 0.06, 0.2], [0.05, 0.12, 0.2], [0.3, 0.06, 0.2]]} color="#f2a65a" lineWidth={1.6} /></group>;
+    case 'call-centre-overload': return <group>{[-0.2, 0, 0.2].map((x) => <mesh key={x} position={[x, 0.3, 0.45]}><planeGeometry args={[0.14, 0.18]} /><meshStandardMaterial color="#7bb7e8" emissive="#7bb7e8" emissiveIntensity={0.6} /></mesh>)}</group>;
+    case 'public-alert-failure': return <group><mesh position={[0, 0.5, 0.2]}><cylinderGeometry args={[0.05, 0.08, 0.4, 8]} /><meshStandardMaterial color="#b23c38" /></mesh><mesh position={[0, 0.74, 0.2]}><sphereGeometry args={[0.06, 8, 8]} /><meshStandardMaterial color="#4a565e" /></mesh></group>;
+    case 'weather-radar-offline': return <group><mesh position={[0, 0.5, 0.2]}><cylinderGeometry args={[0.04, 0.06, 0.5, 8]} /><meshStandardMaterial color="#8fa2aa" /></mesh><mesh position={[0, 0.78, 0.2]} rotation={[-0.5, 0, 0]}><sphereGeometry args={[0.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2]} /><meshStandardMaterial color="#5c6870" side={THREE.DoubleSide} /></mesh></group>;
+    case 'digital-signage-jamming': return <group><mesh position={[0, height * 0.6, 0.46]}><planeGeometry args={[0.5, 0.28]} /><meshStandardMaterial color="#101a23" emissive="#f07878" emissiveIntensity={0.6} /></mesh><Line points={[[-0.2, height * 0.65, 0.47], [0.1, height * 0.58, 0.47], [0.2, height * 0.63, 0.47]]} color="#ffe4a3" lineWidth={1.4} /></group>;
+    case 'stranded-delivery-van': return <group><mesh position={[0, 0.16, 0.45]}><boxGeometry args={[0.42, 0.24, 0.26]} /><meshStandardMaterial color="#9fadb8" /></mesh><mesh position={[0, 0.26, 0.58]}><boxGeometry args={[0.18, 0.12, 0.02]} /><meshStandardMaterial color="#4a565e" /></mesh></group>;
+    case 'warehouse-roof-collapse': return <group><mesh position={[0, height + 0.05, 0]} rotation={[0.4, 0, 0.25]}><boxGeometry args={[0.7, 0.06, 0.6]} /><meshStandardMaterial color="#8d7a68" /></mesh><Debris position={[0, 0, 0.3]} count={10} spread={0.45} /></group>;
+    case 'cargo-spill-at-depot': return <group>{([[-0.25, 0.1], [0, 0], [0.28, 0.14]] as const).map(([x, z], i) => <mesh key={i} position={[x, 0.12, z]} rotation={[0, i, i % 2 ? 0.4 : 0]}><boxGeometry args={[0.2, 0.2, 0.2]} /><meshStandardMaterial color={i === 1 ? '#8a795f' : '#b09d85'} /></mesh>)}</group>;
+    case 'fuel-tanker-leak': return <group><mesh position={[0, 0.24, 0.45]}><cylinderGeometry args={[0.14, 0.14, 0.44, 12]} /><meshStandardMaterial color="#dfe8ea" /></mesh><mesh position={[0, 0.05, 0.2]} rotation={[-Math.PI / 2, 0, 0]}><circleGeometry args={[0.35, 20]} /><meshStandardMaterial color="#6b6259" transparent opacity={0.8} /></mesh></group>;
+    case 'medical-supply-shortage': return <group>{[-0.2, 0, 0.2].map((x) => <mesh key={x} position={[x, 0.25, 0.44]}><boxGeometry args={[0.14, 0.4, 0.06]} /><meshStandardMaterial color="#dfe8ea" transparent opacity={0.35} /></mesh>)}</group>;
+    case 'grocery-stockout': return <group>{[-0.22, 0.22].map((x) => <mesh key={x} position={[x, 0.2, 0.44]}><boxGeometry args={[0.18, 0.32, 0.06]} /><meshStandardMaterial color="#9fb6bd" transparent opacity={0.3} /></mesh>)}</group>;
+    case 'rail-freight-derailment': return <group>{[-0.3, 0.25].map((x, i) => <mesh key={x} position={[x, 0.16, 0.3]} rotation={[0, i ? 0.4 : -0.5, i ? 0.4 : -0.3]}><boxGeometry args={[0.26, 0.24, 0.3]} /><meshStandardMaterial color="#8a7b66" /></mesh>)}</group>;
+    default: return null;
+  }
+};
+
+const BlockedRouteBarriers = () => (
+  <group><Cone position={[-0.5, 0, 0.4]} /><Cone position={[0.5, 0, 0.4]} /></group>
+);
+
 /** Generic Three.js preset renderer for incidents 31–70. */
-const PresetEffects3D = ({ recipe, height, smokeEnabled, tile, intensity }: {
+const PresetEffects3D = ({ recipe, height, smokeEnabled, tile, intensity, kind }: {
   readonly recipe: IncidentRecipe;
   readonly height: number;
   readonly smokeEnabled: boolean;
   readonly tile: { readonly x: number; readonly y: number };
   readonly intensity: number;
+  readonly kind: IncidentVisualKind;
 }) => (
   <group scale={0.85 + intensity * 0.3}>
     {recipe.effects.includes('water') && CITY.roads
@@ -991,6 +1047,7 @@ const PresetEffects3D = ({ recipe, height, smokeEnabled, tile, intensity }: {
     )}
     {recipe.effects.includes('signal') && <SignalModel variant={recipe.infra} height={height} />}
     {recipe.effects.includes('infra') && recipe.infra && <InfraModel variant={recipe.infra} height={height} />}
+    <BespokeAccents3D kind={kind} height={height} />
   </group>
 );
 
@@ -2313,6 +2370,7 @@ export const IncidentVisuals3D = (props: Props) => (
               smokeEnabled={props.smokeEnabled}
               tile={visual.tile}
               intensity={visual.intensity}
+              kind={visual.kind}
             />
           )}
           </group>

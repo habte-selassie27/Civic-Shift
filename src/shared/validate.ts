@@ -253,6 +253,7 @@ export const parseTownState = (raw: unknown): TownState | null => {
   if (!isInt(normalized['evolutionLevel'])) normalized['evolutionLevel'] = 0;
   if (!Array.isArray(normalized['evolutionLog'])) normalized['evolutionLog'] = [];
   if (!Array.isArray(normalized['extraIncidents'])) normalized['extraIncidents'] = [];
+  if (!('challenge' in normalized)) normalized['challenge'] = null;
   for (const rawMission of normalized['missions'] as Record<string, unknown>[]) {
     if (rawMission['constructionStage'] === undefined) rawMission['constructionStage'] = 'planning';
     if (!isInt(rawMission['evolution'])) rawMission['evolution'] = 0;
@@ -273,6 +274,11 @@ export const parsePlayerRecord = (raw: unknown): PlayerRecord | null => {
   if (normalized['roleToolCycle'] === undefined) normalized['roleToolCycle'] = null;
   if (typeof normalized['flairAwarded'] !== 'boolean') normalized['flairAwarded'] = false;
   if (!isInt(normalized['xp'])) normalized['xp'] = 0;
+  if (!isInt(normalized['dailyScore'])) normalized['dailyScore'] = 0;
+  if (!isInt(normalized['dailyResolved'])) normalized['dailyResolved'] = 0;
+  if (!isInt(normalized['dailyResponseMs'])) normalized['dailyResponseMs'] = 0;
+  if (!('cycleIdForShift' in normalized)) normalized['cycleIdForShift'] = null;
+  if (!('shiftStartedAt' in normalized)) normalized['shiftStartedAt'] = null;
   if (typeof normalized['role'] !== 'string') normalized['role'] = 'Responder';
   return normalized as unknown as PlayerRecord;
 };

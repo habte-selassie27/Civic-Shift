@@ -581,6 +581,7 @@ h3 { font-size: 15px; }
 .hud-top__brand strong { color: var(--accent-strong); letter-spacing: 0.12em; font-size: 18px; }
 .hud-top__brand span { font-size: 12px; color: var(--text-muted); }
 .hud-top__stats { display: flex; gap: var(--space-3); flex-wrap: wrap; font-size: 12px; }
+.hud-stat--timer { color: var(--accent-strong, #ffd08a); border-color: rgba(242,166,90,0.45); font-variant-numeric: tabular-nums; }
 .hud-stat--alert { color: #f0a0a0; border-color: rgba(240,120,120,0.5); }
 .city-memory { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: var(--radius-pill); background: rgba(121,182,207,0.14); color: #9fd0e2; font-size: 11px; }
 .hud-stat { color: var(--text-muted); }

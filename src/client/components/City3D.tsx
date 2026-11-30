@@ -2034,7 +2034,7 @@ export const City3D = (props: City3DProps) => {
       <Canvas
         orthographic
         camera={camera}
-        shadows={settings.shadows}
+        shadows={{ enabled: settings.shadows, type: THREE.PCFShadowMap }}
         dpr={[1, settings.dprMax]}
         gl={{ antialias: true }}
         onCreated={({ gl }) => {

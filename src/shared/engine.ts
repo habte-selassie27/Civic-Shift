@@ -14,6 +14,7 @@ import { cycleIdFor, dayNumberFor, hashString, nextCycleId, selectScenario } fro
 import { UNLIMITED_ACTION_POINTS, isUnlimitedTestingTown } from './testing';
 import { awardPlayer, newPlayer, pointsForOutcome } from './scoring';
 import { SCENARIO_BY_ID } from './scenarios';
+import { CHALLENGE_VERSION, dailyChallengeFor, scenarioForChallenge } from './daily';
 import { CITY, DISTRICT_OBJECTIVES, initialCivilianState } from './city';
 import { EVOLUTION_POOL, INCIDENT_OBJECTIVES } from './scenarios';
 import { DEPOT, findRoute, routeDurationMs } from './routing';
@@ -173,6 +174,11 @@ const recordOperationContribution = (
     simulationVersion: SIMULATION_VERSION,
   });
   town.contributions = town.contributions.slice(-MAX_CONTRIBUTION_HISTORY);
+  const mission = town.missions.find((item) => item.incidentId === incident?.id);
+  if (mission && !mission.startedAt) {
+    mission.startedAt = now.toISOString();
+    mission.status = 'active';
+  }
 };
 
 export const resourcesRemaining = (town: TownState): ResourcePool => ({ ...town.resources });
@@ -191,7 +197,7 @@ export const missionForIncident = (incident: IncidentDefinition): Mission => ({
   constructionStage: 'planning',
   objectives: [
     ...new Set([
-      ...INCIDENT_OBJECTIVES[incident.category],
+      ...(incident.objectives ?? INCIDENT_OBJECTIVES[incident.category]),
       ...DISTRICT_OBJECTIVES[incident.district].slice(0, 2),
     ]),
   ].map((label, index) => ({
@@ -201,6 +207,9 @@ export const missionForIncident = (incident: IncidentDefinition): Mission => ({
   })),
   contributors: [],
   completed: false,
+  startedAt: null,
+  targetMs: (6 + incident.demand * 2) * 60_000,
+  status: 'available',
 });
 
 export const createMissions = (scenario: ScenarioDefinition): Mission[] =>
@@ -253,6 +262,7 @@ export const createTown = (
     scope,
     installedOn: cycleId,
     cycle,
+    challenge: null,
     metrics: emptyMetrics(),
     resources: cycleResourcesFor(selection.scenario),
     modifiers: [],
@@ -279,9 +289,64 @@ export const createTown = (
   return { town, scenario: selection.scenario };
 };
 
-const getScenario = (town: TownState): ScenarioDefinition | null => {
-  const scenario = SCENARIO_BY_ID.get(town.cycle.scenarioId);
-  return scenario ?? null;
+/** Creates a production daily town with exactly ten shared incidents. */
+export const createDailyTown = (
+  scope: string,
+  now: Date,
+): { readonly town: TownState; readonly scenario: ScenarioDefinition } => {
+  const cycleId = cycleIdFor(now);
+  const selection = selectScenario({ cycleId, dayNumber: 1, previousScenarioId: null });
+  const challenge = dailyChallengeFor(cycleId, CHALLENGE_VERSION);
+  const challengeScenario = scenarioForChallenge(challenge, selection.scenario);
+  const cycle: CycleState = {
+    id: cycleId,
+    dayNumber: 1,
+    scenarioId: selection.scenario.id,
+    scenarioVersion: challenge.version,
+    status: 'open',
+    openedAt: now.toISOString(),
+    votes: {},
+    voterKeys: [],
+    voterChoices: {},
+    resolvedAt: null,
+    resolutionId: null,
+    report: null,
+  };
+  const town: TownState = {
+    schemaVersion: SCHEMA_VERSION,
+    scope,
+    installedOn: cycleId,
+    cycle,
+    challenge,
+    metrics: emptyMetrics(),
+    resources: { ...challengeScenario.resources },
+    modifiers: [],
+    milestones: [],
+    consecutiveSuccessfulDays: 0,
+    history: [],
+    missions: createMissions(challengeScenario),
+    units: [],
+    vehicles: createFleet(CITY_GRAPH),
+    roadClosures: [],
+    buildingStates: {},
+    evolutionLevel: 0,
+    evolutionLog: [],
+    extraIncidents: [],
+    civilianState: initialCivilianState(),
+    roadStates: {},
+    lastReport: null,
+    contributions: [],
+    actionKeys: [],
+    totalContributions: 0,
+    updatedAt: now.toISOString(),
+  };
+  applyIncidentDamage(town, challengeScenario);
+  return { town, scenario: challengeScenario };
+};
+
+export const getScenario = (town: TownState): ScenarioDefinition | null => {
+  if (town.challenge) return scenarioForChallenge(town.challenge, SCENARIO_BY_ID.get(town.cycle.scenarioId));
+  return SCENARIO_BY_ID.get(town.cycle.scenarioId) ?? null;
 };
 
 const hasContributionBy = (town: TownState, playerKey: string): boolean =>
@@ -354,6 +419,28 @@ export const validateDispatch = (
   return { ok: true, value: scenario };
 };
 
+/** Starts a player's authoritative shift timer on their first action of the day. */
+const startShift = (snapshot: GameSnapshot, identity: TrustedIdentity, now: Date): void => {
+  const player = snapshot.players[identity.playerKey];
+  if (!player) return;
+  if (player.cycleIdForShift !== snapshot.town.cycle.id) {
+    player.cycleIdForShift = snapshot.town.cycle.id;
+    player.shiftStartedAt = now.toISOString();
+    player.dailyScore = 0;
+    player.dailyResolved = 0;
+    player.dailyResponseMs = 0;
+  }
+};
+
+const markMissionStarted = (town: TownState, incidentId: string, now: Date): void => {
+  const mission = town.missions.find((item) => item.incidentId === incidentId);
+  if (mission && !mission.startedAt) {
+    mission.startedAt = now.toISOString();
+    mission.status = 'active';
+    mission.inProgress = true;
+  }
+};
+
 export const applyDispatch = (
   snapshot: GameSnapshot,
   input: DispatchInput,
@@ -363,6 +450,8 @@ export const applyDispatch = (
   const validated = validateDispatch(snapshot, input, identity, now);
   if (!validated.ok) return validated;
   const next = clone(snapshot);
+  startShift(next, identity, now);
+  markMissionStarted(next.town, input.incidentId, now);
   const contribution: Contribution = {
     id: input.idempotencyKey,
     playerKey: identity.playerKey,
@@ -725,6 +814,7 @@ export const applyOperation = (
   if (scenarioPreview) settleVehicles(next.town, scenarioPreview, now.getTime(), CITY_GRAPH);
   const validated = validateOperation(next, input, identity, now);
   if (!validated.ok) return validated;
+  startShift(next, identity, now);
   const scenario = validated.value;
   const mission = next.town.missions.find((item) => item.id === input.missionId);
   const incident = mission
@@ -1029,6 +1119,9 @@ export const applyOperation = (
   );
   if (!mission.contributors.includes(playerKey)) mission.contributors.push(playerKey);
   if (mission.workUnits + mission.repairUnits >= incident.demand) mission.completed = true;
+  if (mission.completed) mission.status = 'resolved';
+  else if (mission.workUnits >= incident.partialThreshold) mission.status = 'contained';
+  else if (mission.startedAt) mission.status = 'active';
   next.town.actionKeys.push(input.idempotencyKey);
   next.town.actionKeys = next.town.actionKeys.slice(-2000);
   next.town.updatedAt = now.toISOString();
@@ -1289,8 +1382,17 @@ export const resolveCycle = (
       grade: incident ? (gradeById.get(incident.id) ?? 'unresolved') : ('unresolved' as const),
       points,
     };
-    next.players[playerKey] = awardPlayer(player, points, next.town.cycle.id, entry);
-    next.leaderboard[playerKey] = next.players[playerKey].score;
+    const resolved = next.town.contributions.filter(
+      (c) => c.playerKey === playerKey && (gradeById.get(c.incidentId) === 'full' || gradeById.get(c.incidentId) === 'partial'),
+    ).length;
+    const awarded = awardPlayer(player, points, next.town.cycle.id, entry);
+    awarded.dailyScore = points;
+    awarded.dailyResolved = resolved;
+    awarded.dailyResponseMs = awarded.shiftStartedAt
+      ? Math.max(0, now.getTime() - Date.parse(awarded.shiftStartedAt))
+      : 0;
+    next.players[playerKey] = awarded;
+    next.leaderboard[playerKey] = points;
   }
   // Participation with zero points still counts toward streaks and history.
   for (const support of next.town.contributions) {
@@ -1305,8 +1407,13 @@ export const resolveCycle = (
       grade: gradeById.get(support.incidentId) ?? 'unresolved',
       points: 0,
     });
+    updated.dailyScore = 0;
+    updated.dailyResolved = 0;
+    updated.dailyResponseMs = updated.shiftStartedAt
+      ? Math.max(0, now.getTime() - Date.parse(updated.shiftStartedAt))
+      : 0;
     next.players[support.playerKey] = updated;
-    next.leaderboard[support.playerKey] = updated.score;
+    next.leaderboard[support.playerKey] = 0;
   }
 
   next.town.history = [
@@ -1343,6 +1450,7 @@ export const resolveCycle = (
 export const advanceCycle = (
   snapshot: GameSnapshot,
   now: Date,
+  daily = false,
 ): { readonly snapshot: GameSnapshot; readonly advanced: boolean } => {
   const { town } = snapshot;
   if (town.cycle.status !== 'resolved') return { snapshot, advanced: false };
@@ -1355,6 +1463,8 @@ export const advanceCycle = (
     dayNumber: dayNumberFor(town.installedOn, now),
     previousScenarioId: town.cycle.scenarioId,
   });
+  const challenge = daily ? dailyChallengeFor(today, CHALLENGE_VERSION) : null;
+  const challengeScenario = challenge ? scenarioForChallenge(challenge, selection.scenario) : selection.scenario;
   const cycle: CycleState = {
     id: today,
     dayNumber: dayNumberFor(town.installedOn, now),
@@ -1370,13 +1480,26 @@ export const advanceCycle = (
     report: null,
   };
   next.town.cycle = cycle;
-  next.town.resources = cycleResourcesFor(selection.scenario);
-  next.town.missions = createMissions(selection.scenario);
+  next.town.challenge = challenge;
+  next.town.resources = challenge ? { ...challengeScenario.resources } : cycleResourcesFor(selection.scenario);
+  next.town.missions = createMissions(challengeScenario);
   next.town.units = [];
   next.town.vehicles = createFleet(CITY_GRAPH);
   next.town.roadClosures = [];
   next.town.roadStates = {};
-  applyIncidentDamage(next.town, selection.scenario);
+  applyIncidentDamage(next.town, challengeScenario);
+  if (challenge) {
+    for (const player of Object.values(next.players)) {
+      player.dailyScore = 0;
+      player.dailyResolved = 0;
+      player.dailyResponseMs = 0;
+      player.cycleIdForShift = null;
+      player.shiftStartedAt = null;
+      player.actionPoints = 3;
+      player.lastActionCycle = null;
+      player.roleToolCycle = null;
+    }
+  }
   next.town.updatedAt = now.toISOString();
   return { snapshot: next, advanced: true };
 };

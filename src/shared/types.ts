@@ -134,6 +134,8 @@ export type IncidentDefinition = {
   readonly accessibleLabel: string;
   /** Incident ID that must reach full success before this one receives a bonus. */
   readonly requires?: string | undefined;
+  /** Incident-specific objective chain; falls back to category objectives. */
+  readonly objectives?: readonly string[] | undefined;
 };
 
 export type DirectiveOption = {
@@ -168,6 +170,25 @@ export type TownMetrics = {
 };
 
 export type CycleStatus = 'open' | 'resolved';
+
+/** Shared, deterministic ten-incident challenge for one UTC date. */
+export type DailyChallenge = {
+  readonly id: string;
+  readonly cycleId: string;
+  readonly timezone: 'UTC';
+  readonly version: number;
+  readonly title: string;
+  readonly tagline: string;
+  readonly briefing: string;
+  readonly severity: Severity;
+  readonly focusDistrict: DistrictId;
+  readonly weather: Weather;
+  readonly seed: number;
+  /** Exactly ten unique incident IDs from the 70-item library. */
+  readonly incidentIds: readonly string[];
+  readonly openedAt: string;
+  readonly closesAt: string;
+};
 
 export type Contribution = {
   readonly id: string;
@@ -254,6 +275,8 @@ export type TownState = {
   scope: string;
   installedOn: string;
   cycle: CycleState;
+  /** Persisted daily ten-incident definition for this cycle. */
+  challenge?: DailyChallenge | null;
   metrics: TownMetrics;
   resources: ResourcePool;
   modifiers: string[];
@@ -336,6 +359,12 @@ export type Mission = {
   operationId?: string | null | undefined;
   /** In-progress flag for the shared world. */
   inProgress?: boolean | undefined;
+  /** Server timestamp when this incident was first engaged. */
+  startedAt?: string | null | undefined;
+  /** Target response window in milliseconds. */
+  targetMs?: number | undefined;
+  /** Runtime state for the daily campaign. */
+  status?: 'locked' | 'available' | 'active' | 'contained' | 'resolved' | 'failed' | undefined;
 };
 
 export type UnitType = 'rescue' | 'engineer' | 'medical' | 'supply';
@@ -516,7 +545,16 @@ export type PlayerHistoryEntry = {
 export type PlayerRecord = {
   playerKey: string;
   username: string;
+  /** Lifetime contribution points. */
   score: number;
+  /** Validated score for the current daily challenge. */
+  dailyScore?: number;
+  /** Incidents resolved or contained by this player today. */
+  dailyResolved?: number;
+  /** Server-measured response time for today's shift in milliseconds. */
+  dailyResponseMs?: number;
+  cycleIdForShift?: string | null;
+  shiftStartedAt?: string | null;
   streak: number;
   bestStreak: number;
   completed: number;
