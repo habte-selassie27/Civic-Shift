@@ -1,0 +1,50 @@
+{
+  "private": true,
+  "name": "civic-shift",
+  "version": "0.0.0",
+  "description": "One city. One crisis. One community deciding its future. A cooperative daily emergency-response strategy game for Reddit.",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "devvit playtest",
+    "deploy": "npm run typecheck && npm run lint && npm run test:run && devvit upload",
+    "login": "devvit login",
+    "lint": "eslint src",
+    "typecheck": "tsc --build",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "prettier": "prettier --write ."
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@devvit/redis": "0.15.6",
+    "@devvit/start": "0.15.6",
+    "@devvit/web": "0.15.6",
+    "@hono/node-server": "2.1.11",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@types/three": "^0.187.0",
+    "devvit": "0.15.6",
+    "hono": "4.13.23",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "^24.13.3",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "eslint": "10.14.0",
+    "globals": "17.14.0",
+    "prettier": "3.9.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.2",
+    "vite": "8.3.7",
+    "vitest": "5.1.2"
+  }
+}
