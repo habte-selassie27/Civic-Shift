@@ -66,7 +66,46 @@ Implemented previews:
 28. Retaining Wall Failure — tilted wall, debris, exposed ground, threatened road.
 29. Substation Failure — inactive equipment, warning lights, district lighting drop.
 30. Downed Power Lines — cables across the street, intermittent sparks, barriers.
-31–70. All remaining flood, fire, infrastructure, power, water, weather, shelter, communications and supply incidents are implemented through reusable effect recipes (dark, smoke, fire, water, debris, crowd, barrier, electric, crack, lights, weather, vehicle, cargo, signal, infra) combined per incident.
+31. Grid Cascade — blocks darken in sequence, flickering windows, arcing cables.
+32. Transformer Explosion — blackened transformer, flames, sparks, debris and heavy smoke.
+33. Hospital Generator Failure — dark ward, failing backup lights, fuel tank and warning indicator.
+34. Avenue Blackout — unlit streetlights, dark windows, headlights as the only moving light.
+35. Solar Array Damage — shattered tilted panels, branching cracks, scattered equipment.
+36. Treatment Contamination — discoloured water in the treatment tank and warning markers.
+37. Pump Station Failure — silent pumps, falling reservoir level, dark status indicators.
+38. Reservoir Valve Burst — burst valve, arcing water jet and flooded plant floor.
+39. Turbid Tap Water — murky water at affected homes, boil-water alert and concerned residents.
+40. Dry Fire Hydrant — hydrant with only a trickle, engineer vehicle and no-flow notice.
+41. Brown Water Main — rust-coloured geyser, stained road surface and barriers.
+42. Filtration Bed Damage — leaking filter tanks, sludge and a containment barrier.
+43. Thunderstorm Front — dark storm clouds, lightning flash and driving rain.
+44. Heavy Rain Warning — rain sheets, overflowing gutters and pooled water.
+45. Heatwave — heat shimmer, sun-baked pavement and residents seeking shade.
+46. High Wind Event — bending trees, wind streaks and skittering debris.
+47. Dense Fog Bank — layered fog settling over intersections and the river.
+48. Hailstorm — falling hail, dented awnings and a wet ground plane.
+49. Ice Storm — iced cables and branches, glossy slippery road and cones.
+50. Shelter Overflow — queue outside the shelter and a capacity warning.
+51. Temporary Shelter Collapse — torn canvas, fallen supports and displaced people.
+52. Evacuation Route Blocked — stopped buses, road barrier and alternative route marker.
+53. School Lockdown — closed doors, lockdown signage and sheltering students.
+54. Nursing Home Evacuation — accessible transport, wheelchair users and responders.
+55. Displaced Families Arrival — families registering at civic hall with support activity.
+56. Night Cold Exposure — huddled citizens, blankets and emergency supplies.
+57. Cell Tower Down — tilted damaged tower, dark equipment and a repair crew.
+58. Emergency Radio Failure — failed dispatch indicators, broken signal and responders.
+59. Fiber Cut — opened road excavation, severed cable and utility workers.
+60. Call Centre Overload — busy indicators, queued calls and a crowded dispatch floor.
+61. Public Alert Failure — silent sirens, crossed-out signal and maintenance notice.
+62. Weather Radar Offline — inactive radar dome, dark display and repair crew.
+63. Digital Signage Jamming — corrupted billboard bars and a flickering display.
+64. Stranded Delivery Van — van behind a closure, visible cargo and a diversion arrow.
+65. Warehouse Roof Collapse — collapsed roof, buried pallets and scattered debris.
+66. Cargo Spill at Depot — toppled containers and goods scattered across the loading area.
+67. Fuel Tanker Leak — leaking tanker, dark liquid spill and safety perimeter.
+68. Medical Supply Shortage — empty clinic shelves, delivery van and medical cross.
+69. Grocery Stockout — bare market stalls, restock boxes and waiting shoppers.
+70. Rail Freight Derailment — tilted wagons, damaged rail and scattered cargo.
 
 The previews keep the city's current time of day and weather, so they never turn a daylight city into a dark storm night. Selecting a preview leaves the camera **exactly where it was in the normal map** — no auto-focus or zoom jump. The incident simply appears at its real city location. Choosing **Preview incident** again restores the normal view. All previews are synthetic in-memory states and never change the shared community challenge.
 

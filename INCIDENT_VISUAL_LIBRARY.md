@@ -10,7 +10,7 @@
 4. State-driven behaviour.
 5. Acceptance checks.
 
-All **70** incidents are now implemented in both renderers through the shared `visualForIncident` engine and can be previewed with the **Preview incident** selector in the city caption. Their visuals are layered and location-specific (flame cores, embers, smoke, soot, responding engines, water depth/foam/flow, branching cracks, debris) and previews leave the camera static in the normal map position. Entries 11–70 remain design specifications to be expanded in this same format.
+All **70** incidents are now implemented in both renderers through the shared `visualForIncident` engine and can be previewed with the **Preview incident** selector in the city caption. All 70 have a bespoke authored composition in each renderer, driven by the shared `visualForIncident` model; their visuals are layered and location-specific (flame cores, embers, smoke, soot, responding engines, water depth/foam/flow, branching cracks, debris) and previews leave the camera static in the normal map position.
 
 ---
 

@@ -13,7 +13,13 @@ import { DISTRICT_LABELS, TILE_HEIGHT, TILE_WIDTH } from '../../shared/constants
 import { hashString } from '../../shared/daily';
 import { tilePolygon, tileToScreen } from '../../shared/iso';
 import type { ViewIncident } from '../../shared/api';
-import { INCIDENT_PRESETS, visualForIncident, type IncidentRecipe } from '../../shared/world/incidentVisuals';
+import {
+  BESPOKE_INCIDENT_KINDS,
+  INCIDENT_PRESETS,
+  visualForIncident,
+  type IncidentRecipe,
+  type IncidentVisualKind,
+} from '../../shared/world/incidentVisuals';
 
 const HW = TILE_WIDTH / 2 - 6;
 const HH = TILE_HEIGHT / 2 - 3;
@@ -411,7 +417,7 @@ const Defs = () => (
 
 /** Generic SVG preset renderer for incidents 31–70. Each incident supplies a
  * recipe of reusable effects rather than a bespoke renderer. */
-const PresetEffects2D = ({ recipe, screen, tile, height, nowMs, windDirection, seed }: {
+const PresetEffects2D = ({ recipe, screen, tile, height, nowMs, windDirection, seed, intensity }: {
   readonly recipe: IncidentRecipe;
   readonly screen: { readonly x: number; readonly y: number };
   readonly tile: { readonly x: number; readonly y: number };
@@ -419,8 +425,26 @@ const PresetEffects2D = ({ recipe, screen, tile, height, nowMs, windDirection, s
   readonly nowMs: number;
   readonly windDirection: 1 | -1;
   readonly seed: number;
+  readonly intensity: number;
 }) => (
-  <g style={{ pointerEvents: 'none' }}>
+  <g style={{ pointerEvents: 'none' }} opacity={0.65 + intensity * 0.35}>
+    {/* City context: the crisis affects nearby road and building tiles. */}
+    {recipe.effects.includes('water') && CITY.roads
+      .filter((road) => Math.abs(road.x - tile.x) + Math.abs(road.y - tile.y) <= 2)
+      .map((road) => (
+        <polygon key={`wet-${road.x}-${road.y}`} className="flood-overlay" points={tilePolygon(road.x, road.y)} fill="#3f97c2" opacity="0.16" />
+      ))}
+    {recipe.effects.includes('dark') && CITY.buildings
+      .filter((building) => Math.abs(building.x - tile.x) + Math.abs(building.y - tile.y) <= 2)
+      .map((building) => (
+        <polygon key={`dim-${building.id}`} points={tilePolygon(building.x, building.y)} fill="#0a1018" opacity="0.16" />
+      ))}
+    {recipe.effects.includes('weather') && CITY.roads
+      .filter((road) => Math.abs(road.x - tile.x) + Math.abs(road.y - tile.y) <= 2)
+      .slice(0, 8)
+      .map((road) => (
+        <polygon key={`wx-${road.x}-${road.y}`} points={tilePolygon(road.x, road.y)} fill={recipe.weather === 'heat' ? '#f2c46a' : recipe.weather === 'ice' ? '#bfe8ff' : '#9fc6dd'} opacity="0.08" />
+      ))}
     {recipe.effects.includes('dark') && (
       <>
         <polygon points={tilePolygon(tile.x, tile.y)} fill="#0a1018" opacity="0.42" />
@@ -604,6 +628,536 @@ const PresetEffects2D = ({ recipe, screen, tile, height, nowMs, windDirection, s
       </g>
     )}
   </g>
+);
+
+/** Small SVG primitives shared by the authored incident compositions below. */
+const BRect = ({ x, y, w, h, fill, stroke, sw = 0.6, opacity = 1, rx = 0, className, style, transform }: {
+  readonly x: number; readonly y: number; readonly w: number; readonly h: number;
+  readonly fill: string; readonly stroke?: string; readonly sw?: number;
+  readonly opacity?: number; readonly rx?: number; readonly className?: string;
+  readonly style?: { readonly animationDelay?: string }; readonly transform?: string;
+}) => (
+  <rect x={x} y={y} width={w} height={h} rx={rx} fill={fill} stroke={stroke} strokeWidth={sw} opacity={opacity} className={className} style={style} transform={transform} />
+);
+
+const BLine = ({ d, c, w = 1.2, dash, className, opacity = 1, style }: {
+  readonly d: string; readonly c: string; readonly w?: number; readonly dash?: string;
+  readonly className?: string; readonly opacity?: number;
+  readonly style?: { readonly animationDelay?: string };
+}) => (
+  <path d={d} fill="none" stroke={c} strokeWidth={w} strokeDasharray={dash} className={className} opacity={opacity} style={style} />
+);
+
+const BCircle = ({ cx, cy, r, fill, stroke, sw = 0.6, opacity = 1, className }: {
+  readonly cx: number; readonly cy: number; readonly r: number; readonly fill: string;
+  readonly stroke?: string; readonly sw?: number; readonly opacity?: number; readonly className?: string;
+}) => (
+  <circle cx={cx} cy={cy} r={r} fill={fill} stroke={stroke} strokeWidth={sw} opacity={opacity} className={className} />
+);
+
+const BText = ({ x, y, text, fill = '#e8d9a3', size = 4, weight = 800 }: {
+  readonly x: number; readonly y: number; readonly text: string; readonly fill?: string;
+  readonly size?: number; readonly weight?: number;
+}) => (
+  <text x={x} y={y} fill={fill} fontSize={size} fontWeight={weight} textAnchor="middle">{text}</text>
+);
+
+/** Authored visual states for preview incidents 31–70. Every kind has its own
+ * composition; the generic recipe renderer remains only as a live fallback. */
+type BespokeProps = {
+  readonly kind: IncidentVisualKind;
+  readonly screen: { readonly x: number; readonly y: number };
+  readonly tile: { readonly x: number; readonly y: number };
+  readonly height: number;
+  readonly nowMs: number;
+  readonly windDirection: 1 | -1;
+  readonly seed: number;
+  readonly intensity: number;
+};
+
+const BespokeEffects2D = (p: BespokeProps) => {
+  const { kind, screen, height: h, nowMs, windDirection, seed } = p;
+  const x = screen.x;
+  const y = screen.y;
+  const top = y - h;
+  switch (kind) {
+    case 'grid-cascade':
+      return (
+        <>
+          {[-14, 0, 14].map((off, index) => (
+            <g key={off} style={{ animationDelay: `${index * 420}ms` }}>
+              <BRect x={x + off - 5} y={top} w={10} h={h * 0.85} fill="#0a1018" opacity={0.3 + index * 0.18} stroke="#1d2a33" />
+              <BRect x={x + off - 3} y={top + 4} w={2.4} h={3} fill="#e8c46a" opacity={index === 0 ? 0.2 : 0.9} className="incident-blink" />
+            </g>
+          ))}
+          <BLine d={`M ${x - 13} ${top - 2} l 6 5 l -3 1 l 7 6`} c="#bfe8ff" w={1.5} className="incident-spark" />
+          <Crowd x={x + 20} y={y + 5} count={3} nowMs={nowMs} alarm />
+        </>
+      );
+    case 'transformer-explosion':
+      return (
+        <>
+          <BCircle cx={x} cy={y - 8} r={14} fill="url(#iv-fire-glow)" className="fire-glow" />
+          <BRect x={x - 9} y={y - h * 0.62} w={18} h={h * 0.55} fill="#26323a" stroke="#10161c" />
+          <Flames x={x} y={y - h * 0.55} count={5} scale={1.1} nowMs={nowMs} seed={seed} />
+          <DenseSmoke x={x + 3} y={top - 5} nowMs={nowMs} windDirection={windDirection} />
+          <Sparks x={x} y={y - 13} count={12} spread={17} nowMs={nowMs} />
+          <Debris x={x} y={y + 5} count={10} spread={16} />
+          <Cones x={x} y={y + 12} />
+        </>
+      );
+    case 'hospital-generator-failure':
+      return (
+        <>
+          <BRect x={x - 10} y={top} w={20} h={h * 0.9} fill="#18232a" stroke="#3f4a52" />
+          {[-6, 0, 6].map((off, index) => (
+            <BRect key={off} x={x + off - 2} y={top + 5} w={4} h={5} fill="#e8c46a" opacity={index === 1 ? 0.12 : 0.75} className="incident-blink" style={{ animationDelay: `${index * 300}ms` }} />
+          ))}
+          <BText x={x} y={top - 5} text="BACKUP FAIL" fill="#f07878" size={4} />
+          <BRect x={x + 12} y={y - 7} w={9} h={10} rx={2} fill="#6b6259" stroke="#3f4a52" />
+          <BLine d={`M ${x + 16} ${y - 7} v -5`} c="#f07878" w={1.2} className="incident-blink" />
+          <Crowd x={x - 16} y={y + 5} count={3} nowMs={nowMs} />
+        </>
+      );
+    case 'avenue-blackout':
+      return (
+        <>
+          {[-16, -8, 0, 8, 16].map((off, index) => (
+            <g key={off}>
+              <BLine d={`M ${x + off} ${y + 6} v -14`} c="#2f3c44" w={1.2} />
+              <BCircle cx={x + off} cy={y - 9} r={1.9} fill={index === 2 ? '#e8c46a' : '#10161c'} className={index === 2 ? '' : 'incident-blink'} />
+            </g>
+          ))}
+          <ellipse cx={x - 5} cy={y + 7} rx={5} ry={2} fill="#f2c46a" opacity={0.55} />
+          <ellipse cx={x + 7} cy={y + 8} rx={5} ry={2} fill="#f2c46a" opacity={0.4} />
+          <BText x={x} y={top - 5} text="AVENUE DARK" fill="#f07878" size={4} />
+        </>
+      );
+    case 'solar-array-damage':
+      return (
+        <>
+          {[-10, 0, 10].map((off, index) => (
+            <g key={off} transform={`rotate(${index === 1 ? 14 : -9} ${x + off} ${y - 6})`}>
+              <polygon points={`${x + off - 7},${y - 11} ${x + off + 7},${y - 11} ${x + off + 5},${y - 2} ${x + off - 5},${y - 2}`} fill={index === 1 ? '#3f4a52' : '#7bb7e8'} opacity={0.8} stroke="#3f97c2" strokeWidth={0.6} />
+              <BLine d={`M ${x + off - 6} ${y - 8} l 5 4 l 4 -6`} c="#e8d9a3" w={0.9} />
+            </g>
+          ))}
+          <Debris x={x} y={y + 5} count={8} spread={14} />
+          <Crowd x={x + 18} y={y + 4} count={2} nowMs={nowMs} />
+        </>
+      );
+    case 'treatment-contamination':
+      return (
+        <>
+          <BRect x={x - 9} y={y - h * 0.6} w={18} h={h * 0.55} rx={2} fill="#9fb6bd" stroke="#4f5a60" />
+          <BRect x={x - 9} y={y - h * 0.38} w={18} h={h * 0.3} fill="#6f8a6a" opacity={0.85} className="water-reflection" />
+          <BLine d={`M ${x - 8} ${y - h * 0.4} q 8 -3 16 0`} c="#b6c9a2" w={0.8} className="water-reflection" />
+          <BCircle cx={x} cy={y - h * 0.72} r={3} fill="#3a2a12" stroke="#e8c46a" sw={0.6} />
+          <BText x={x} y={y - h * 0.72 + 1.4} text="!" fill="#e8c46a" size={3.6} />
+          <BLine d={`M ${x + 10} ${y - h * 0.5} h 8 v 8`} c="#8a7b66" w={1.6} />
+        </>
+      );
+    case 'pump-station-failure':
+      return (
+        <>
+          {[-6, 6].map((off) => (
+            <g key={off}>
+              <BRect x={x + off - 4} y={y - 8} w={8} h={8} fill="#5c6870" stroke="#2f3c44" />
+              <BCircle cx={x + off} cy={y - 10} r={3} fill="#8fa2aa" stroke="#4a565e" sw={0.5} />
+              <BLine d={`M ${x + off - 2} ${y - 10} h 4 M ${x + off} ${y - 12} v 4`} c="#2f3c44" w={0.7} />
+            </g>
+          ))}
+          <BLine d={`M ${x} ${top - 3} v 9 m -3 -3 l 3 3 l 3 -3`} c="#f07878" w={1.4} className="incident-blink" />
+          <WaterPool x={x} y={y + 6} rx={13} ry={6} opacity={0.3} seed={seed} flow={false} />
+        </>
+      );
+    case 'reservoir-valve-burst':
+      return (
+        <>
+          <BRect x={x - 9} y={y - 9} w={18} h={9} fill="#5c6870" stroke="#2f3c44" />
+          <BCircle cx={x} cy={y - 5} r={3.5} fill="none" stroke="#d9a28c" sw={1.4} />
+          <BLine d={`M ${x - 2} ${y - 5} l 4 4 m 0 -4 l -4 4`} c="#d9a28c" w={1} />
+          <BLine d={`M ${x + 2} ${y - 3} q 7 3 10 9`} c="#8fd0ef" w={2} className="water-reflection" />
+          <WaterPool x={x + 6} y={y + 8} rx={15} ry={7} opacity={0.62} seed={seed + 2} />
+          <Cones x={x - 10} y={y + 10} />
+        </>
+      );
+    case 'turbid-tap-water':
+      return (
+        <>
+          <BRect x={x - 8} y={top} w={16} h={h * 0.85} fill="#c9b8a4" stroke="#6b6259" />
+          <BRect x={x - 2} y={top + 4} w={4} h={5} fill="#18232a" />
+          <path d={`M ${x} ${top + 9} q -3 5 0 7 q 3 -2 0 -7 z`} fill="#a9a07e" stroke="#6f8a6a" strokeWidth="0.5" className="water-reflection" />
+          <BRect x={x + 10} y={y - 12} w={12} h={7} rx={1} fill="#3a2a12" stroke="#e8c46a" sw={0.5} />
+          <BText x={x + 16} y={y - 7.5} text="BOIL" fill="#e8c46a" size={3.4} />
+          <Crowd x={x - 14} y={y + 5} count={3} nowMs={nowMs} />
+        </>
+      );
+    case 'dry-fire-hydrant':
+      return (
+        <>
+          <BRect x={x - 3} y={y - 11} w={6} h={11} rx={1} fill="#c8473f" stroke="#7a2f2a" />
+          <BRect x={x - 4} y={y - 12} w={8} h={2} fill="#e8d9a3" />
+          <BLine d={`M ${x + 2} ${y - 6} q 4 3 3 6`} c="#8fa2aa" w={0.9} className="incident-blink" />
+          <BRect x={x - 15} y={y - 4} w={10} h={7} rx={1} fill="#9fadb8" stroke="#3f4a52" />
+          <BRect x={x - 14} y={y - 6} w={4} h={2} fill="#f2a65a" className="incident-blink" />
+          <BText x={x + 10} y={top - 4} text="NO FLOW" fill="#f07878" size={3.6} />
+        </>
+      );
+    case 'brown-water-main':
+      return (
+        <>
+          <ellipse cx={x} cy={y + 4} rx={16} ry={8} fill="#8a6a44" opacity={0.6} className="flood-overlay" />
+          <BLine d={`M ${x} ${y + 2} q -2 -9 1 -15`} c="#a4643f" w={2.6} className="incident-flow" />
+          <Sparks x={x} y={y - 12} count={8} spread={10} nowMs={nowMs} />
+          <BCircle cx={x - 2} cy={y - 4} r={2} fill="#6b4a30" opacity={0.8} />
+          <Cones x={x} y={y + 12} />
+        </>
+      );
+    case 'filtration-bed-damage':
+      return (
+        <>
+          {[-8, 4].map((off, index) => (
+            <g key={off}>
+              <BRect x={x + off} y={y - 9} w={12} h={9} fill="#8d98a1" stroke="#4a565e" />
+              <BRect x={x + off} y={y - 5} w={12} h={5} fill="#6f8a6a" opacity={0.75} />
+              {index === 1 && <path d={`M ${x + off} ${y - 4} q 4 3 7 0 q 3 2 5 0`} fill="#5b7050" />}
+            </g>
+          ))}
+          <Debris x={x - 4} y={y + 6} count={7} spread={12} />
+          <BLine d={`M ${x - 15} ${y + 9} h 30`} c="#d8cbb0" w={2} dash="4 2" className="incident-blink" />
+        </>
+      );
+    case 'thunderstorm-front':
+      return (
+        <>
+          <ellipse cx={x} cy={top - 7} rx={22} ry={9} fill="#3f474c" opacity={0.7} filter="url(#iv-smoke-blur)" />
+          <ellipse cx={x + 8} cy={top - 12} rx={14} ry={7} fill="#2f363b" opacity={0.7} filter="url(#iv-smoke-blur)" />
+          <path d={`M ${x - 4} ${top - 8} l 8 -11 l -2 8 l 8 -3 l -11 15 l 3 -9 z`} fill="#ffe4a3" className="incident-blink" />
+          {[-12, -4, 4, 12].map((off, index) => (
+            <BLine key={off} d={`M ${x + off} ${top + 2} l -4 12`} c="#9fc6dd" w={1} className="rain-streak" style={{ animationDelay: `${index * 90}ms` }} />
+          ))}
+        </>
+      );
+    case 'heavy-rain-warning':
+      return (
+        <>
+          <g className="weather">
+            {[-14, -7, 0, 7, 14].map((off, index) => (
+              <BLine key={off} d={`M ${x + off} ${top - 4} l -6 20`} c="#9fc6dd" w={1.1} className="rain-streak" style={{ animationDelay: `${index * 80}ms` }} />
+            ))}
+          </g>
+          <WaterPool x={x} y={y + 6} rx={16} ry={7} opacity={0.6} seed={seed + 1} />
+          <BLine d={`M ${x - 15} ${y + 2} q 15 -5 30 0`} c="#3f97c2" w={1} className="water-reflection" />
+        </>
+      );
+    case 'heatwave':
+      return (
+        <>
+          <BCircle cx={x - 14} cy={top - 8} r={6} fill="#f2c46a" opacity={0.85} className="fire-glow" />
+          <BLine d={`M ${x - 15} ${y - 2} q 15 -8 30 0`} c="#f2a65a" w={1.5} opacity={0.55} className="incident-heat" />
+          <BLine d={`M ${x - 12} ${y + 3} q 12 -7 24 0`} c="#f2a65a" w={1.2} opacity={0.4} className="incident-heat" />
+          <BRect x={x + 12} y={y - 10} w={12} h={2} fill="#b09d85" />
+          <BLine d={`M ${x + 14} ${y - 8} v 8 M ${x + 22} ${y - 8} v 8`} c="#8a795f" w={0.8} />
+          <Crowd x={x + 18} y={y + 4} count={4} nowMs={nowMs} />
+        </>
+      );
+    case 'high-wind-event':
+      return (
+        <>
+          <g className="incident-flow">
+            {[-12, -4, 4, 12].map((off, index) => (
+              <BLine key={off} d={`M ${x + off - 8} ${top + index * 3} h ${20 * windDirection}`} c="#c9d6dc" w={1} opacity={0.8} />
+            ))}
+          </g>
+          <BLine d={`M ${x - 8} ${y + 4} q -3 -14 4 -22`} c="#6f8a6a" w={2} />
+          <path d={`M ${x - 4} ${top - 4} q 8 -8 16 -2 q -9 0 -16 6 z`} fill="#6f8a6a" opacity={0.8} />
+          <Debris x={x + 8} y={y + 4} count={11} spread={16} />
+        </>
+      );
+    case 'dense-fog-bank':
+      return (
+        <>
+          <ellipse cx={x} cy={y - 3} rx={27} ry={11} fill="#b9c9d2" opacity={0.5} filter="url(#iv-smoke-blur)" />
+          <ellipse cx={x + 8} cy={y + 5} rx={19} ry={7} fill="#b9c9d2" opacity={0.35} filter="url(#iv-smoke-blur)" />
+          <BLine d={`M ${x - 12} ${y + 8} h 24`} c="#cfdde3" w={0.8} dash="5 3" opacity={0.8} />
+        </>
+      );
+    case 'hailstorm':
+      return (
+        <>
+          {[-10, -2, 6, 14].map((off, index) => (
+            <BCircle key={off} cx={x + off} cy={top + index * 3} r={1.4} fill="#dff1f5" stroke="#8fa2aa" sw={0.4} className="incident-blink" />
+          ))}
+          <BRect x={x - 12} y={y - 7} w={24} h={2} fill="#b09d85" />
+          <path d={`M ${x - 12} ${y - 5} l 5 4 l 5 -4 l 5 4 l 5 -4 l 4 4`} fill="#d96f4a" opacity={0.75} />
+          <WaterPool x={x} y={y + 6} rx={14} ry={6} opacity={0.45} seed={seed} flow={false} />
+        </>
+      );
+    case 'ice-storm':
+      return (
+        <>
+          <BLine d={`M ${x - 14} ${top + 2} q 14 -6 28 0`} c="#dff1f5" w={1.6} />
+          <BLine d={`M ${x - 14} ${top + 7} q 14 -6 28 0`} c="#bfe8ff" w={1.2} />
+          <ellipse cx={x} cy={y + 5} rx={17} ry={7} fill="#bfe8ff" opacity={0.35} />
+          <BLine d={`M ${x - 10} ${y + 3} l 7 -2 m 4 5 l 8 -2`} c="#eaf7ff" w={0.9} opacity={0.9} className="water-reflection" />
+          <Cones x={x} y={y + 12} />
+        </>
+      );
+    case 'shelter-overflow':
+      return (
+        <>
+          <BRect x={x - 12} y={top} w={24} h={h * 0.9} fill="#9fb6bd" stroke="#4f5a60" />
+          <BRect x={x - 5} y={y - 7} w={10} h={7} fill="#2f3c44" />
+          <BRect x={x + 12} y={top - 5} w={16} h={7} rx={1} fill="#3a2a12" stroke="#e8c46a" sw={0.5} />
+          <BText x={x + 20} y={top - 0.5} text="FULL" fill="#f07878" size={3.6} />
+          <Crowd x={x - 4} y={y + 7} count={9} nowMs={nowMs} alarm />
+          <BLine d={`M ${x - 18} ${y + 12} h 36`} c="#d8cbb0" w={1.2} dash="4 2" />
+        </>
+      );
+    case 'temporary-shelter-collapse':
+      return (
+        <>
+          <path d={`M ${x - 14} ${y - 2} l 10 -11 l 6 6 l 8 -8 l 6 9 z`} fill="#b09d85" stroke="#6b6259" strokeWidth="0.6" opacity={0.85} />
+          <BLine d={`M ${x - 12} ${y + 2} l 5 -12 M ${x + 11} ${y + 2} l -6 -12`} c="#5c6870" w={1.2} />
+          <path d={`M ${x - 2} ${y - 6} l 5 5 l -3 3 l 4 4`} fill="none" stroke="#e8d9a3" strokeWidth={0.8} />
+          <Debris x={x} y={y + 6} count={9} spread={15} />
+          <Crowd x={x + 16} y={y + 5} count={5} nowMs={nowMs} alarm />
+        </>
+      );
+    case 'evacuation-route-blocked':
+      return (
+        <>
+          <BRect x={x - 18} y={y - 8} w={15} h={9} rx={1} fill="#d8b25e" stroke="#3f4a52" />
+          <BRect x={x - 2} y={y - 8} w={15} h={9} rx={1} fill="#d8b25e" stroke="#3f4a52" />
+          <Barrier x={x} y={y + 2} />
+          <BLine d={`M ${x + 12} ${y - 14} q 10 8 0 16 m -4 -8 l 4 8 l 4 -8`} c="#8fd3b8" w={1.4} className="incident-blink" />
+          <Crowd x={x - 8} y={y + 8} count={5} nowMs={nowMs} alarm />
+        </>
+      );
+    case 'school-lockdown':
+      return (
+        <>
+          <BRect x={x - 12} y={top} w={24} h={h * 0.9} fill="#c9b8a4" stroke="#6b6259" />
+          <BRect x={x - 3} y={y - 8} w={6} h={8} fill="#3f4a52" />
+          <BLine d={`M ${x - 3} ${y - 4} h 6`} c="#f07878" w={1.2} />
+          <BRect x={x - 11} y={top - 6} w={22} h={5} fill="#3a2a12" />
+          <BText x={x} y={top - 2.4} text="LOCKDOWN" fill="#f07878" size={3.6} />
+          {[-7, 7].map((off) => (
+            <BCircle key={off} cx={x + off} cy={top + 8} r={2} fill="#e8c46a" opacity={0.8} className="incident-blink" />
+          ))}
+        </>
+      );
+    case 'nursing-home-evacuation':
+      return (
+        <>
+          <BRect x={x - 14} y={y - 9} w={16} h={10} rx={1} fill="#d8b25e" stroke="#3f4a52" />
+          <BRect x={x - 12} y={y - 11} w={5} h={2} fill="#4a565e" />
+          <BCircle cx={x + 6} cy={y - 8} r={2.5} fill="none" stroke="#8fd3b8" sw={1.2} />
+          <BLine d={`M ${x + 6} ${y - 5} v 7 m -3 -4 h 6 M ${x + 6} ${y + 2} l -3 4 m 3 -4 l 3 4`} c="#8fd3b8" w={1.1} />
+          <Crowd x={x + 15} y={y + 5} count={4} nowMs={nowMs} />
+          <BLine d={`M ${x + 2} ${y + 10} h 14`} c="#8fd3b8" w={1} dash="3 2" className="incident-blink" />
+        </>
+      );
+    case 'displaced-families-arrival':
+      return (
+        <>
+          <BRect x={x - 13} y={top} w={26} h={h * 0.9} fill="#9fb6bd" stroke="#4f5a60" />
+          <BRect x={x - 6} y={y - 8} w={12} h={8} fill="#2f3c44" />
+          <BRect x={x - 11} y={top - 6} w={22} h={5} fill="#3a2a12" />
+          <BText x={x} y={top - 2.4} text="WELCOME" fill="#8fd3b8" size={3.6} />
+          <Crowd x={x - 2} y={y + 7} count={7} nowMs={nowMs} />
+          <BLine d={`M ${x - 18} ${y + 12} q 18 -6 36 0`} c="#8fd3b8" w={0.9} dash="4 2" className="incident-blink" />
+        </>
+      );
+    case 'night-cold-exposure':
+      return (
+        <>
+          <path d={`M ${x + 14} ${top - 10} a 5 5 0 1 0 5 8 a 6 6 0 1 1 -5 -8 z`} fill="#c9d6dc" opacity={0.8} />
+          {[-8, 0, 8].map((off) => (
+            <BCircle key={off} cx={x + off} cy={y + 2} r={2.4} fill="#8fa2aa" />
+          ))}
+          <path d={`M ${x - 13} ${y + 6} q 13 -5 26 0 l -2 4 q -11 -4 -22 0 z`} fill="#7bb7e8" opacity={0.6} />
+          <BRect x={x + 14} y={y - 6} w={8} h={7} rx={1} fill="#8a795f" />
+          <BText x={x + 18} y={y - 1.5} text="+" fill="#8fd3b8" size={3.4} />
+        </>
+      );
+    case 'cell-tower-down':
+      return (
+        <>
+          <g transform={`rotate(24 ${x} ${y})`}>
+            <BLine d={`M ${x - 5} ${y + 2} L ${x} ${top - 6} M ${x + 5} ${y + 2} L ${x} ${top - 6}`} c="#8fa2aa" w={1.3} />
+            <BLine d={`M ${x - 3} ${y - h * 0.5} h 6`} c="#5c6870" w={1} />
+          </g>
+          <BCircle cx={x + 7} cy={top - 4} r={2} fill="#10161c" stroke="#f07878" sw={0.7} className="incident-blink" />
+          <BRect x={x - 12} y={y - 6} w={9} h={7} fill="#3f4a52" />
+          <Crowd x={x + 14} y={y + 5} count={3} nowMs={nowMs} />
+        </>
+      );
+    case 'emergency-radio-failure':
+      return (
+        <>
+          <BRect x={x - 5} y={y - 10} w={10} h={10} rx={1} fill="#5c6870" stroke="#2f3c44" />
+          <BLine d={`M ${x - 2} ${y - 7} h 4 M ${x} ${y - 7} v 4`} c="#7bb7e8" w={0.8} />
+          <BLine d={`M ${x + 1} ${y - 13} q 8 -7 14 0 m -19 -5 q 12 -11 23 0`} c="#7bb7e8" w={1.1} dash="3 2" className="incident-blink" />
+          <BLine d={`M ${x + 3} ${y - 15} l 12 10 m 0 -10 l -12 10`} c="#f07878" w={1.6} />
+          <Crowd x={x - 14} y={y + 5} count={3} nowMs={nowMs} alarm />
+        </>
+      );
+    case 'fiber-cut':
+      return (
+        <>
+          <path d={`M ${x - 13} ${y + 3} l 5 -8 h 16 l 5 8 z`} fill="#8a7b66" stroke="#4a4139" strokeWidth={0.6} />
+          <BLine d={`M ${x - 12} ${y - 5} q 6 5 11 1 m 2 0 q 7 -5 12 1`} c="#f07878" w={1.4} />
+          <BCircle cx={x} cy={y - 3} r={1.6} fill="#ffe4a3" className="incident-blink" />
+          <Crowd x={x + 14} y={y + 6} count={3} nowMs={nowMs} />
+          <Cones x={x} y={y + 12} />
+        </>
+      );
+    case 'call-centre-overload':
+      return (
+        <>
+          <BRect x={x - 12} y={top} w={24} h={h * 0.85} fill="#9fb6bd" stroke="#4f5a60" />
+          {[-7, 0, 7].map((off, index) => (
+            <g key={off}>
+              <BRect x={x + off - 3} y={top + 5} w={6} h={4} rx={1} fill="#18232a" />
+              <BCircle cx={x + off} cy={top + 12} r={2} fill="#f07878" opacity={0.5 + index * 0.2} className="incident-blink" />
+            </g>
+          ))}
+          <BRect x={x - 10} y={top - 6} w={20} h={5} fill="#3a2a12" />
+          <BText x={x} y={top - 2.4} text="ALL LINES BUSY" fill="#f07878" size={3.4} />
+          <Crowd x={x + 16} y={y + 6} count={4} nowMs={nowMs} alarm />
+        </>
+      );
+    case 'public-alert-failure':
+      return (
+        <>
+          <BLine d={`M ${x} ${y + 2} v -14`} c="#5c6870" w={1.4} />
+          <path d={`M ${x - 5} ${top - 5} l 5 -6 l 5 6 z`} fill="#b23c38" stroke="#7a2f2a" strokeWidth={0.6} />
+          <BLine d={`M ${x - 9} ${top - 12} q 9 -8 18 0`} c="#7bb7e8" w={1} dash="3 2" />
+          <BLine d={`M ${x - 7} ${top - 15} l 14 9 m 0 -9 l -14 9`} c="#f07878" w={1.4} />
+          <BRect x={x + 10} y={y - 8} w={11} h={6} fill="#3a2a12" />
+          <BText x={x + 15.5} y={y - 3.8} text="OFFLINE" fill="#f07878" size={3.2} />
+        </>
+      );
+    case 'weather-radar-offline':
+      return (
+        <>
+          <BLine d={`M ${x} ${y + 2} v -12`} c="#8fa2aa" w={1.2} />
+          <path d={`M ${x - 9} ${top - 7} a 9 7 0 0 1 18 0 z`} fill="#6b7480" stroke="#4a565e" strokeWidth={0.6} />
+          <BRect x={x + 9} y={y - 11} w={13} h={9} fill="#10161c" stroke="#3f4a52" />
+          <BLine d={`M ${x + 11} ${y - 7} h 9 m -9 -2 h 5`} c="#2f3c44" w={0.8} />
+          <BLine d={`M ${x + 11} ${y - 9} l 9 6 m 0 -6 l -9 6`} c="#f07878" w={1.1} />
+          <Crowd x={x - 14} y={y + 5} count={2} nowMs={nowMs} />
+        </>
+      );
+    case 'digital-signage-jamming':
+      return (
+        <>
+          <BLine d={`M ${x} ${y + 3} v -10`} c="#5c6870" w={1.2} />
+          <BRect x={x - 13} y={top - 8} w={26} h={13} fill="#101a23" stroke="#3f4a52" />
+          <BRect x={x - 11} y={top - 6} w={22} h={2} fill="#7bb7e8" opacity={0.9} />
+          <BRect x={x - 11} y={top - 2} w={14} h={2} fill="#f07878" opacity={0.8} transform={`translate(5 0)`} className="incident-blink" />
+          <BRect x={x - 11} y={top + 2} w={19} h={2} fill="#e8c46a" opacity={0.75} transform={`translate(-3 0)`} />
+          <BText x={x} y={top + 7} text="SIGNAL LOST" fill="#f07878" size={3.2} />
+        </>
+      );
+    case 'stranded-delivery-van':
+      return (
+        <>
+          <BRect x={x - 12} y={y - 7} w={20} h={9} rx={1} fill="#9fadb8" stroke="#3f4a52" />
+          <BRect x={x - 10} y={y - 9} w={7} h={3} fill="#4a565e" />
+          <BRect x={x + 3} y={y - 6} w={6} h={6} fill="#b09d85" stroke="#6b6259" sw={0.4} />
+          <Barrier x={x + 14} y={y + 2} />
+          <BLine d={`M ${x - 14} ${y - 13} q 12 -6 22 0 m -6 -4 l 6 4 l -6 4`} c="#e8c46a" w={1.2} className="incident-blink" />
+        </>
+      );
+    case 'warehouse-roof-collapse':
+      return (
+        <>
+          <BRect x={x - 13} y={top} w={26} h={h * 0.6} fill="#7f8a91" stroke="#3f4a52" />
+          <path d={`M ${x - 13} ${top} l 9 8 l 7 -5 l 10 7 z`} fill="#4a565e" stroke="#2f3c44" strokeWidth={0.7} />
+          <Debris x={x} y={y + 4} count={13} spread={18} />
+          {[-8, 0, 8].map((off) => (
+            <BRect key={off} x={x + off - 4} y={y - 5} w={8} h={6} fill="#b09d85" stroke="#6b6259" sw={0.4} opacity={0.9} />
+          ))}
+          <Cones x={x} y={y + 13} />
+        </>
+      );
+    case 'cargo-spill-at-depot':
+      return (
+        <>
+          {[-10, 0, 10].map((off, index) => (
+            <g key={off} transform={`rotate(${index === 0 ? -55 : index === 2 ? 40 : 0} ${x + off} ${y - 4})`}>
+              <BRect x={x + off - 5} y={y - 9} w={10} h={9} fill={index === 1 ? '#8a795f' : '#b09d85'} stroke="#6b6259" sw={0.5} />
+              <BLine d={`M ${x + off - 5} ${y - 5} h 10`} c="#e8d9a3" w={0.6} />
+            </g>
+          ))}
+          <Debris x={x} y={y + 7} count={12} spread={17} />
+          <BLine d={`M ${x - 16} ${y + 11} h 32`} c="#d8cbb0" w={1.2} dash="4 2" className="incident-blink" />
+        </>
+      );
+    case 'fuel-tanker-leak':
+      return (
+        <>
+          <BRect x={x - 14} y={y - 7} w={17} h={9} rx={1} fill="#9fb6bd" stroke="#3f4a52" />
+          <rect x={x - 12} y={y - 10} width="12" height="5" rx="2" fill="#dfe8ea" stroke="#8fa2aa" strokeWidth={0.4} />
+          <ellipse cx={x + 7} cy={y + 6} rx={16} ry={8} fill="#3a3230" opacity={0.7} className="flood-overlay" />
+          <BLine d={`M ${x - 1} ${y - 2} q 6 4 9 8`} c="#5c4a3a" w={1.8} className="incident-flow" />
+          <HazardRing x={x} y={y} />
+          <Cones x={x + 2} y={y + 13} />
+        </>
+      );
+    case 'medical-supply-shortage':
+      return (
+        <>
+          <BRect x={x - 12} y={top} w={24} h={h * 0.85} fill="#9fb6bd" stroke="#4f5a60" />
+          {[-8, 0, 8].map((off) => (
+            <g key={off}>
+              <BLine d={`M ${x + off - 5} ${top + 10} h 10 M ${x + off - 5} ${top + 17} h 10`} c="#4f5a60" w={0.9} />
+              <BRect x={x + off - 4} y={top + 4} w={8} h={4} fill="#18232a" opacity={0.8} />
+            </g>
+          ))}
+          <BRect x={x + 13} y={y - 7} w={11} h={8} rx={1} fill="#9fadb8" stroke="#3f4a52" />
+          <BLine d={`M ${x + 18.5} ${y - 5} v 4 M ${x + 16.5} ${y - 3} h 4`} c="#8fd3b8" w={1.1} />
+        </>
+      );
+    case 'grocery-stockout':
+      return (
+        <>
+          {[-11, 0, 11].map((off) => (
+            <g key={off}>
+              <BRect x={x + off - 7} y={top + 2} w={14} h={h * 0.7} fill="#c9b8a4" stroke="#6b6259" sw={0.5} />
+              <BLine d={`M ${x + off - 7} ${top + 9} h 14 M ${x + off - 7} ${top + 16} h 14`} c="#8a795f" w={0.7} />
+            </g>
+          ))}
+          <BRect x={x + 15} y={y - 8} w={10} h={9} fill="#b09d85" stroke="#6b6259" sw={0.5} />
+          <BText x={x + 20} y={y - 3} text="+" fill="#8fd3b8" size={4} />
+          <Crowd x={x - 16} y={y + 6} count={3} nowMs={nowMs} />
+        </>
+      );
+    case 'rail-freight-derailment':
+      return (
+        <>
+          <BLine d={`M ${x - 20} ${y + 8} l 14 -3 l 8 2 l 8 -4 l 10 2`} c="#5c6870" w={2.2} dash="5 2" />
+          {[-9, 3].map((off, index) => (
+            <g key={off} transform={`rotate(${index === 0 ? -28 : 34} ${x + off} ${y - 3})`}>
+              <BRect x={x + off - 7} y={y - 8} w={14} h={7} fill={index === 0 ? '#8a7b66' : '#6b6259'} stroke="#3f4a52" sw={0.5} />
+              <BRect x={x + off - 5} y={y - 10} w={4} h={2} fill="#b09d85" />
+            </g>
+          ))}
+          <Debris x={x} y={y + 8} count={12} spread={19} />
+          <Cones x={x} y={y + 14} />
+        </>
+      );
+    default:
+      return null;
+  }
+};
+
+/** Dashed danger perimeter used by spill and hazardous-material incidents. */
+const HazardRing = ({ x, y }: { readonly x: number; readonly y: number }) => (
+  <ellipse cx={x} cy={y + 3} rx="17" ry="9" fill="none" stroke="#f07878" strokeWidth={1.2} strokeDasharray="5 3" className="fire-glow" />
 );
 
 export const IncidentVisuals2D = (props: Props) => (
@@ -826,128 +1380,184 @@ export const IncidentVisuals2D = (props: Props) => (
         case 'market-stall-fire':
           return (
             <g key={`market-fire-${incident.id}`}>
-              <ellipse cx={screen.x} cy={screen.y + 2} rx="16" ry="8" fill="url(#iv-fire-glow)" className="fire-glow" />
-              {[-8, 0, 8].map((offset, index) => (
+              <circle cx={screen.x} cy={screen.y - 4} r="14" fill="url(#iv-fire-glow)" className="fire-glow" />
+              <ellipse cx={screen.x} cy={screen.y + 2} rx="17" ry="9" fill="none" stroke="#f07878" strokeWidth="1.5" strokeDasharray="5 3" className="fire-glow" />
+              {[-9, 0, 9].map((offset, index) => (
                 <g key={offset}>
-                  <rect x={screen.x + offset - 5} y={screen.y - 9} width="10" height="8" fill={index % 2 ? '#d96f4a' : '#e8c46a'} stroke="#6b6259" strokeWidth="0.5" />
-                  <path d={`M ${screen.x + offset - 6} ${screen.y - 9} q 6 -4 12 0`} fill="none" stroke="#8a5e4b" strokeWidth="1" />
-                  <Flames x={screen.x + offset} y={screen.y - 3} scale={0.55} count={2} nowMs={props.nowMs + index * 130} />
+                  <rect x={screen.x + offset - 5} y={screen.y - 10} width="10" height="9" fill={index === 1 ? '#8f4a32' : '#9fb6bd'} stroke="#4a565e" strokeWidth="0.6" />
+                  <path d={`M ${screen.x + offset - 7} ${screen.y - 10} q 7 -6 14 0 l -2 3 h -10 z`} fill={index === 1 ? '#f07878' : '#d96f4a'} opacity="0.9" stroke="#6b6259" strokeWidth="0.5" />
+                  <rect x={screen.x + offset - 4} y={screen.y - 4} width="4" height="3" fill="#b09d85" />
+                  <rect x={screen.x + offset + 1} y={screen.y - 4} width="4" height="3" fill="#b09d85" />
+                  <Flames x={screen.x + offset} y={screen.y - 2} scale={0.65} count={3} nowMs={props.nowMs + index * 130} />
+                  <Sparks x={screen.x + offset} y={screen.y - 8} count={4} spread={7} nowMs={props.nowMs + index * 90} />
                 </g>
               ))}
-              <Debris x={screen.x} y={screen.y + 3} count={7} spread={11} color="#8a6a3c" dust />
-              <DenseSmoke x={screen.x + 2} y={screen.y - 14} nowMs={props.nowMs} windDirection={props.windDirection} heavy={false} />
-              <Crowd x={screen.x + 18} y={screen.y + 6} count={5} nowMs={props.nowMs} alarm />
-              <Cones x={screen.x} y={screen.y + 12} />
+              <Debris x={screen.x} y={screen.y + 4} count={10} spread={13} color="#8a6a3c" dust />
+              <DenseSmoke x={screen.x + 2} y={screen.y - 15} nowMs={props.nowMs} windDirection={props.windDirection} />
+              <Crowd x={screen.x + 20} y={screen.y + 6} count={6} nowMs={props.nowMs} alarm />
+              <EmergencyVehicles x={screen.x} y={screen.y + 17} nowMs={props.nowMs} />
+              <Cones x={screen.x} y={screen.y + 13} />
             </g>
           );
 
         case 'parkland-wildfire':
           return (
             <g key={`wildfire-${incident.id}`}>
-              <ellipse cx={screen.x} cy={screen.y + 2} rx="20" ry="11" fill="none" stroke="#f07878" strokeWidth="1.6" strokeDasharray="6 3" className="fire-glow" />
-              {([[-11, 2], [0, -4], [11, 3]] as const).map(([dx, dy], index) => (
+              <circle cx={screen.x} cy={screen.y - 6} r="18" fill="url(#iv-fire-glow)" opacity="0.75" className="fire-glow" />
+              <ellipse cx={screen.x} cy={screen.y + 2} rx="21" ry="12" fill="none" stroke="#f07878" strokeWidth="1.8" strokeDasharray="6 3" className="fire-glow" />
+              <path d={`M ${screen.x - 18} ${screen.y + 7} q 9 -5 18 0 q 9 4 18 -2`} fill="none" stroke="#f2a65a" strokeWidth="1.4" strokeDasharray="4 3" className="incident-flow" />
+              {([[-12, 3], [-4, -3], [5, 4], [13, -2]] as const).map(([dx, dy], index) => (
                 <g key={dx}>
-                  <path d={`M ${screen.x + dx} ${screen.y + dy - 16} l 7 16 h -14 z`} fill="#3f5f45" stroke="#1d3b2c" strokeWidth="0.6" />
-                  <ellipse cx={screen.x + dx} cy={screen.y + dy + 2} rx="6" ry="3" fill="#4a4035" opacity="0.6" />
-                  <Flames x={screen.x + dx} y={screen.y + dy - 2} scale={0.8} count={2} nowMs={props.nowMs + index * 170} />
+                  <ellipse cx={screen.x + dx} cy={screen.y + dy + 3} rx="7" ry="3.5" fill="#4a4035" opacity="0.7" />
+                  <path d={`M ${screen.x + dx} ${screen.y + dy - 18} l ${index % 2 ? 8 : 7} 18 h -15 z`} fill={index % 2 ? '#3f5f45' : '#334f3a'} stroke="#1d3b2c" strokeWidth="0.6" />
+                  <path d={`M ${screen.x + dx} ${screen.y + dy - 12} l ${index % 2 ? 6 : 5} 12 h -11 z`} fill="#5f3f2e" opacity="0.7" />
+                  <Flames x={screen.x + dx} y={screen.y + dy - 2} scale={0.85} count={3} nowMs={props.nowMs + index * 170} />
+                  <Sparks x={screen.x + dx} y={screen.y + dy - 8} count={4} spread={8} nowMs={props.nowMs + index * 110} />
                 </g>
               ))}
-              <DenseSmoke x={screen.x + 2} y={screen.y - 20} nowMs={props.nowMs} windDirection={props.windDirection} />
-              <Sparks x={screen.x} y={screen.y - 10} count={9} spread={18} nowMs={props.nowMs} />
-              <Cones x={screen.x} y={screen.y + 14} />
+              <Debris x={screen.x} y={screen.y + 7} count={9} spread={16} color="#5f5140" dust />
+              <DenseSmoke x={screen.x + 3} y={screen.y - 22} nowMs={props.nowMs} windDirection={props.windDirection} />
+              <Crowd x={screen.x - 19} y={screen.y + 8} count={4} nowMs={props.nowMs} alarm />
+              <Cones x={screen.x} y={screen.y + 15} />
             </g>
           );
 
         case 'hospital-wing-fire':
           return (
             <g key={`hospital-fire-${incident.id}`}>
-              <ellipse cx={screen.x} cy={screen.y + 3} rx="18" ry="9" fill="none" stroke="#f07878" strokeWidth="1.5" strokeDasharray="5 3" className="fire-glow" />
+              <circle cx={screen.x} cy={screen.y - height * 0.6} r="13" fill="url(#iv-fire-glow)" className="fire-glow" />
+              <ellipse cx={screen.x} cy={screen.y + 3} rx="19" ry="10" fill="none" stroke="#f07878" strokeWidth="1.6" strokeDasharray="5 3" className="fire-glow" />
               <SootAndWindows x={screen.x} y={screen.y} height={height} />
-              {[-6, 0, 6].map((offset, index) => (
-                <Flames key={offset} x={screen.x + offset} y={screen.y - height * 0.72} scale={0.7} count={2} nowMs={props.nowMs + index * 140} />
+              {[-7, 0, 7].map((offset, index) => (
+                <g key={offset}>
+                  <Flames x={screen.x + offset} y={screen.y - height * 0.72} scale={0.8} count={3} nowMs={props.nowMs + index * 140} />
+                  <Sparks x={screen.x + offset} y={screen.y - height * 0.78} count={4} spread={7} nowMs={props.nowMs + index * 90} />
+                </g>
               ))}
               <DenseSmoke x={screen.x} y={screen.y - height - 3} nowMs={props.nowMs} windDirection={props.windDirection} />
-              <path d={`M ${screen.x - 4} ${screen.y - height * 0.85} l 8 -6`} stroke="#ff5d5d" strokeWidth="2.4" />
-              <path d={`M ${screen.x} ${screen.y - height * 0.9} l 0 8`} stroke="#ff5d5d" strokeWidth="2.4" />
-              <Crowd x={screen.x + 17} y={screen.y + 6} count={6} nowMs={props.nowMs} alarm />
-              <EmergencyVehicles x={screen.x} y={screen.y + 15} nowMs={props.nowMs} />
-              <Cones x={screen.x} y={screen.y + 12} />
+              <g stroke="#ff5d5d" strokeWidth="2.6">
+                <line x1={screen.x - 5} y1={screen.y - height * 0.85} x2={screen.x + 5} y2={screen.y - height * 0.85} />
+                <line x1={screen.x} y1={screen.y - height * 0.92} x2={screen.x} y2={screen.y - height * 0.78} />
+              </g>
+              <rect x={screen.x - 9} y={screen.y + 2} width="18" height="5" rx="1" fill="#eaf2f4" stroke="#9aa8b1" strokeWidth="0.5" />
+              <text x={screen.x} y={screen.y + 6} fill="#b23c38" fontSize="4" textAnchor="middle">EVAC</text>
+              <Crowd x={screen.x + 19} y={screen.y + 6} count={7} nowMs={props.nowMs} alarm />
+              <EmergencyVehicles x={screen.x} y={screen.y + 17} nowMs={props.nowMs} />
+              <Cones x={screen.x} y={screen.y + 13} />
             </g>
           );
 
         case 'ambulance-backlog':
           return (
             <g key={`ambulance-${incident.id}`}>
-              <rect x={screen.x - 10} y={screen.y - height * 0.5} width="20" height="10" fill="#2f3c44" stroke="#9aa8b1" strokeWidth="0.7" />
-              <text x={screen.x} y={screen.y - height * 0.5 + 7} fill="#eaf2f4" fontSize="4.5" textAnchor="middle">EMERGENCY</text>
+              <rect x={screen.x - 11} y={screen.y - height * 0.52} width="22" height="11" fill="#26323a" stroke="#9aa8b1" strokeWidth="0.7" />
+              <rect x={screen.x - 9} y={screen.y - height * 0.5} width="18" height="4" fill="#eaf2f4" opacity="0.8" />
+              <text x={screen.x} y={screen.y - height * 0.5 + 3} fill="#b23c38" fontSize="3.6" textAnchor="middle" fontWeight="800">EMERGENCY</text>
               {[0, 1, 2].map((index) => {
-                const dx = -14 + index * 13;
+                const dx = -15 + index * 14;
                 return (
-                  <g key={index} transform={`translate(${screen.x + dx} ${screen.y + 9 + (index % 2) * 4})`}>
-                    <rect x="-6" y="-3.5" width="12" height="7" rx="1" fill="#eaf2f4" stroke="#9aa8b1" strokeWidth="0.6" />
-                    <rect x="-1" y="-2.5" width="2" height="5" fill="#ff5d5d" />
-                    <rect x="-3" y="-0.5" width="6" height="1.5" fill="#ff5d5d" />
-                    <rect x="-1" y="-5" width="2" height="1.5" fill={index % 2 === 0 ? '#7bb7e8' : '#f07878'} className="incident-flash" />
+                  <g key={index} transform={`translate(${screen.x + dx} ${screen.y + 10 + (index % 2) * 4})`}>
+                    <rect x="-7" y="-4" width="14" height="8" rx="1.5" fill="#eaf2f4" stroke="#9aa8b1" strokeWidth="0.6" />
+                    <rect x="-6" y="-3" width="5" height="6" fill="#4a565e" />
+                    <rect x="-1" y="-2.6" width="2" height="5.2" fill="#ff5d5d" />
+                    <rect x="-3" y="-0.6" width="6" height="1.4" fill="#ff5d5d" />
+                    <rect x="-2" y="-6" width="4" height="2" fill={index % 2 === 0 ? '#7bb7e8' : '#f07878'} className="incident-flash" />
+                    {[-4, 4].map((offset) => <circle key={offset} cx={offset} cy="4" r="1.8" fill="#20282e" stroke="#59656d" strokeWidth="0.4" />)}
                   </g>
                 );
               })}
-              <Crowd x={screen.x + 4} y={screen.y - 2} count={5} nowMs={props.nowMs} alarm />
+              <path d={`M ${screen.x - 16} ${screen.y + 16} q 16 5 32 0`} fill="none" stroke="#f2a65a" strokeWidth="0.8" strokeDasharray="3 2" className="incident-flow" />
+              <Crowd x={screen.x + 5} y={screen.y - 2} count={6} nowMs={props.nowMs} alarm />
+              <rect x={screen.x - 5} y={screen.y + 2} width="10" height="4" rx="1" fill="#dfe8ea" stroke="#9aa8b1" strokeWidth="0.4" />
             </g>
           );
 
         case 'clinic-blackout':
           return (
             <g key={`blackout-${incident.id}`}>
-              <polygon points={tilePolygon(visual.tile.x, visual.tile.y)} fill="#0a1018" opacity="0.72" />
+              <polygon points={tilePolygon(visual.tile.x, visual.tile.y)} fill="#0a1018" opacity="0.78" />
               <SootAndWindows x={screen.x} y={screen.y} height={height} glow={false} />
-              {[-7, 7].map((offset) => (
-                <rect key={offset} x={screen.x + offset - 2} y={screen.y - height * 0.5} width="4" height="3" fill="#ff5d5d" className="incident-glow" />
+              <rect x={screen.x - 10} y={screen.y - height * 0.58} width="20" height="4" fill="#1a2430" opacity="0.9" />
+              {[-8, 8].map((offset) => (
+                <g key={offset}>
+                  <rect x={screen.x + offset - 2} y={screen.y - height * 0.5} width="4" height="3" fill="#ff5d5d" className="incident-blink" />
+                  <line x1={screen.x + offset} y1={screen.y - height * 0.5} x2={screen.x + offset} y2={screen.y - height * 0.25} stroke="#ff5d5d" strokeWidth="0.5" opacity="0.4" />
+                </g>
               ))}
-              <rect x={screen.x - 12} y={screen.y - height - 4} width="24" height="6" rx="1" fill="rgba(8,16,24,0.9)" stroke="#ff5d5d" strokeWidth="0.6" />
-              <text x={screen.x} y={screen.y - height} fill="#ff9a9a" fontSize="4.2" textAnchor="middle">BACKUP FAIL</text>
+              <rect x={screen.x + 8} y={screen.y + 2} width="9" height="7" rx="1" fill="#7bb7e8" stroke="#3f97c2" strokeWidth="0.6" />
+              <circle cx={screen.x + 12.5} cy={screen.y + 5.5} r="1.8" fill="#ff5d5d" className="incident-blink" />
+              <line x1={screen.x + 8} y1={screen.y + 9} x2={screen.x + 5} y2={screen.y - height * 0.3} stroke="#5c6870" strokeWidth="0.8" />
+              <rect x={screen.x - 13} y={screen.y - height - 5} width="26" height="7" rx="1" fill="rgba(8,16,24,0.92)" stroke="#ff5d5d" strokeWidth="0.7" />
+              <text x={screen.x} y={screen.y - height} fill="#ff9a9a" fontSize="4.4" textAnchor="middle" fontWeight="800">BACKUP FAIL</text>
             </g>
           );
 
         case 'heatstroke-cluster':
           return (
             <g key={`heat-${incident.id}`}>
-              <ellipse cx={screen.x} cy={screen.y + 2} rx="15" ry="7" fill="#f2c46a" opacity="0.18" />
-              <path d={`M ${screen.x - 13} ${screen.y - 9} q 13 -7 26 0 l -3 3 h -20 z`} fill="#8fbf83" opacity="0.6" stroke="#4f8a5b" strokeWidth="0.6" />
-              <Crowd x={screen.x} y={screen.y + 3} count={5} nowMs={props.nowMs} alarm />
+              <ellipse cx={screen.x} cy={screen.y + 3} rx="18" ry="8" fill="#f2c46a" opacity="0.22" />
+              <path className="incident-heat" d={`M ${screen.x - 16} ${screen.y - 6} q 16 -8 32 0`} fill="none" stroke="#f2a65a" strokeWidth="1.2" opacity="0.4" />
+              <path d={`M ${screen.x - 14} ${screen.y - 10} q 14 -8 28 0 l -4 4 h -20 z`} fill="#8fbf83" opacity="0.75" stroke="#4f8a5b" strokeWidth="0.7" />
+              <line x1={screen.x - 12} y1={screen.y - 8} x2={screen.x - 12} y2={screen.y + 2} stroke="#6b6259" strokeWidth="0.8" />
+              <line x1={screen.x + 12} y1={screen.y - 8} x2={screen.x + 12} y2={screen.y + 2} stroke="#6b6259" strokeWidth="0.8" />
+              <Crowd x={screen.x} y={screen.y + 4} count={5} nowMs={props.nowMs} alarm />
               {[-7, 0, 7].map((offset) => (
                 <g key={offset}>
-                  <circle cx={screen.x + offset} cy={screen.y - 2} r="3.4" fill="none" stroke="#f2a65a" strokeWidth="0.9" className="incident-blink" />
-                  <path d={`M ${screen.x + offset - 1.4} ${screen.y - 2} h 2.8 M ${screen.x + offset} ${screen.y - 3.4} v 2.8`} stroke="#eaf2f4" strokeWidth="0.9" />
+                  <circle cx={screen.x + offset} cy={screen.y - 2} r="3.6" fill="none" stroke="#f2a65a" strokeWidth="1" className="incident-blink" />
+                  <path d={`M ${screen.x + offset - 1.5} ${screen.y - 2} h 3 M ${screen.x + offset} ${screen.y - 3.5} v 3`} stroke="#eaf2f4" strokeWidth="1" />
                 </g>
               ))}
-              <circle cx={screen.x + 17} cy={screen.y + 2} r="4.5" fill="none" stroke="#69c99a" strokeWidth="1" className="incident-crowd" />
+              <g transform={`translate(${screen.x + 18} ${screen.y + 2})`}>
+                <circle cy="-5" r="2" fill="#8fd3b8" />
+                <line x1="0" y1="-3" x2="0" y2="3" stroke="#8fd3b8" strokeWidth="1.6" />
+                <rect x="-4" y="3" width="8" height="4" rx="1" fill="#dfe8ea" stroke="#9aa8b1" strokeWidth="0.4" />
+              </g>
+              <rect x={screen.x - 16} y={screen.y + 5} width="6" height="4" fill="#7bb7e8" opacity="0.8" />
             </g>
           );
 
         case 'market-contamination':
           return (
             <g key={`contamination-${incident.id}`}>
-              <ellipse cx={screen.x} cy={screen.y + 3} rx="14" ry="7" fill="#6f8a6a" opacity="0.55" className="flood-overlay" />
-              <rect x={screen.x - 8} y={screen.y - 8} width="16" height="9" fill="#9fb6bd" stroke="#4f5a60" strokeWidth="0.7" />
-              <path d={`M ${screen.x - 6} ${screen.y - 6} l 12 5 m 0 -5 l -12 5`} stroke="#f07878" strokeWidth="1.6" />
-              <Crowd x={screen.x + 15} y={screen.y + 5} count={5} nowMs={props.nowMs} alarm />
-              <path d={`M ${screen.x - 4} ${screen.y - 13} l 4 -6 l 4 6 z`} fill="#e8c46a" stroke="#3a2a12" strokeWidth="0.5" />
-              <text x={screen.x} y={screen.y - 14} fill="#3a2a12" fontSize="4" textAnchor="middle">!</text>
+              <ellipse cx={screen.x} cy={screen.y + 4} rx="17" ry="8" fill="#6f8a6a" opacity="0.6" className="flood-overlay" />
+              <path d={`M ${screen.x - 11} ${screen.y + 2} q 11 -5 22 0`} fill="none" stroke="#b6c9a2" strokeWidth="0.8" className="water-reflection" />
+              <rect x={screen.x - 9} y={screen.y - 9} width="18" height="10" fill="#9fb6bd" stroke="#4f5a60" strokeWidth="0.7" />
+              <rect x={screen.x - 9} y={screen.y - 11} width="18" height="3" fill="#e8c46a" />
+              <path d={`M ${screen.x - 7} ${screen.y - 7} l 14 6 m 0 -6 l -14 6`} stroke="#f07878" strokeWidth="1.8" />
+              <rect x={screen.x - 6} y={screen.y - 1} width="12" height="3" fill="#3f4a52" opacity="0.8" />
+              <text x={screen.x} y={screen.y + 1.5} fill="#f5e6c8" fontSize="3.6" textAnchor="middle">CLOSED</text>
+              <Crowd x={screen.x + 17} y={screen.y + 6} count={6} nowMs={props.nowMs} alarm />
+              <g transform={`translate(${screen.x - 16} ${screen.y + 3})`}>
+                <circle cy="-5" r="2" fill="#8fd3b8" />
+                <line x1="0" y1="-3" x2="0" y2="3" stroke="#8fd3b8" strokeWidth="1.6" />
+                <path d="M -4 -1 h 8" stroke="#8fd3b8" strokeWidth="1.2" />
+              </g>
+              <path d={`M ${screen.x - 5} ${screen.y - 15} l 5 -7 l 5 7 z`} fill="#e8c46a" stroke="#3a2a12" strokeWidth="0.6" />
+              <text x={screen.x} y={screen.y - 15} fill="#3a2a12" fontSize="4.4" fontWeight="800" textAnchor="middle">!</text>
             </g>
           );
 
         case 'school-flu':
           return (
             <g key={`school-flu-${incident.id}`}>
-              <polygon points={tilePolygon(visual.tile.x, visual.tile.y)} fill="#6b6259" opacity="0.25" />
-              {[-6, 0, 6].map((offset) => (
+              <polygon points={tilePolygon(visual.tile.x, visual.tile.y)} fill="#6b6259" opacity="0.32" />
+              <rect x={screen.x - 11} y={screen.y - height * 0.76} width="22" height="5" fill="#3a2a12" opacity="0.85" />
+              <text x={screen.x} y={screen.y - height * 0.76 + 3.6} fill="#e8c46a" fontSize="3.6" textAnchor="middle" fontWeight="800">LOW ATTENDANCE</text>
+              {[-7, 0, 7].map((offset) => (
                 <g key={offset}>
-                  <rect x={screen.x + offset - 2.5} y={screen.y - height * 0.7} width="5" height="6" fill="#20282e" opacity="0.85" />
-                  <path d={`M ${screen.x + offset - 1.2} ${screen.y - height * 0.68} h 2.4 M ${screen.x + offset} ${screen.y - height * 0.7} v 2.4`} stroke="#8fd3b8" strokeWidth="0.7" className="incident-blink" />
+                  <rect x={screen.x + offset - 3} y={screen.y - height * 0.66} width="6" height="7" fill="#18232a" opacity="0.92" />
+                  <path d={`M ${screen.x + offset - 1.4} ${screen.y - height * 0.64} h 2.8 M ${screen.x + offset} ${screen.y - height * 0.66} v 2.8`} stroke="#8fd3b8" strokeWidth="0.8" className="incident-blink" />
+                  <line x1={screen.x + offset - 2.5} y1={screen.y - height * 0.6} x2={screen.x + offset + 2.5} y2={screen.y - height * 0.6} stroke="#4a565e" strokeWidth="0.4" />
                 </g>
               ))}
-              <Crowd x={screen.x + 14} y={screen.y + 4} count={4} nowMs={props.nowMs} />
-              <circle cx={screen.x - 14} cy={screen.y + 3} r="4" fill="none" stroke="#8fd3b8" strokeWidth="1" className="incident-crowd" />
+              <g transform={`translate(${screen.x + 15} ${screen.y + 3})`}>
+                <circle cy="-5" r="2" fill="#8fd3b8" />
+                <line x1="0" y1="-3" x2="0" y2="3" stroke="#8fd3b8" strokeWidth="1.6" />
+                <path d="M -3 -1 h 6" stroke="#8fd3b8" strokeWidth="1.2" />
+              </g>
+              <Crowd x={screen.x - 16} y={screen.y + 5} count={3} nowMs={props.nowMs} />
+              <ellipse cx={screen.x + 3} cy={screen.y + 8} rx="9" ry="4" fill="#8d98a1" opacity="0.25" />
+              <line x1={screen.x - 12} y1={screen.y + 10} x2={screen.x + 12} y2={screen.y + 10} stroke="#f2a65a" strokeWidth="0.8" strokeDasharray="3 2" className="incident-blink" />
             </g>
           );
 
@@ -1197,6 +1807,21 @@ export const IncidentVisuals2D = (props: Props) => (
 
         case 'weather':
         default: {
+          if (BESPOKE_INCIDENT_KINDS.has(visual.kind)) {
+            return (
+              <BespokeEffects2D
+                key={`bespoke-${incident.id}`}
+                kind={visual.kind}
+                screen={screen}
+                tile={visual.tile}
+                height={height}
+                nowMs={props.nowMs}
+                windDirection={props.windDirection}
+                seed={seed}
+                intensity={visual.intensity}
+              />
+            );
+          }
           const recipe = INCIDENT_PRESETS[visual.kind];
           if (!recipe) return null;
           return (
@@ -1209,6 +1834,7 @@ export const IncidentVisuals2D = (props: Props) => (
               nowMs={props.nowMs}
               windDirection={props.windDirection}
               seed={seed}
+              intensity={visual.intensity}
             />
           );
         }
@@ -1220,7 +1846,8 @@ export const IncidentVisuals2D = (props: Props) => (
       return (
         <g key={`incident-view-${incident.id}`}>
           <g
-            transform={`translate(${screen.x} ${screen.y}) scale(${EXAGGERATE}) translate(${-screen.x} ${-screen.y})`}
+            opacity={0.72 + visual.intensity * 0.28}
+            transform={`translate(${screen.x} ${screen.y}) scale(${EXAGGERATE * (0.92 + visual.intensity * 0.16)}) translate(${-screen.x} ${-screen.y})`}
           >
             <ellipse
               className="incident-halo"

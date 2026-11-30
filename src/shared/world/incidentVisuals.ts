@@ -766,6 +766,12 @@ export const INCIDENT_VISUAL_SPECS: readonly IncidentVisualSpec[] = [
   ],
 ];
 
+/** Incidents 31–70 have a fully authored visual in each renderer. The generic
+ * recipe renderer is only a fallback for unknown future live incidents. */
+export const BESPOKE_INCIDENT_KINDS: ReadonlySet<IncidentVisualKind> = new Set(
+  INCIDENT_VISUAL_SPECS.filter((item) => item.number > 30).map((item) => item.kind),
+);
+
 /** Reusable effect vocabulary. Each incident combines a small recipe of these
  * presets; renderers interpret them in their own projection. */
 export type IncidentEffectKind =

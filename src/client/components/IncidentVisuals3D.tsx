@@ -15,7 +15,13 @@ import * as THREE from 'three';
 import { BUILDING_PROFILE, CITY, buildingAt } from '../../shared/city';
 import { DISTRICT_LABELS } from '../../shared/constants';
 import type { ViewIncident } from '../../shared/api';
-import { INCIDENT_PRESETS, visualForIncident, type IncidentVisualKind, type IncidentRecipe } from '../../shared/world/incidentVisuals';
+import {
+  BESPOKE_INCIDENT_KINDS,
+  INCIDENT_PRESETS,
+  visualForIncident,
+  type IncidentVisualKind,
+  type IncidentRecipe,
+} from '../../shared/world/incidentVisuals';
 
 const SCALE = 1.15;
 const world = (x: number, y: number): [number, number] => [
@@ -860,12 +866,41 @@ const SignalModel = ({ variant, height }: { readonly variant: NonNullable<Incide
 );
 
 /** Generic Three.js preset renderer for incidents 31–70. */
-const PresetEffects3D = ({ recipe, height, smokeEnabled }: {
+const PresetEffects3D = ({ recipe, height, smokeEnabled, tile, intensity }: {
   readonly recipe: IncidentRecipe;
   readonly height: number;
   readonly smokeEnabled: boolean;
+  readonly tile: { readonly x: number; readonly y: number };
+  readonly intensity: number;
 }) => (
-  <group>
+  <group scale={0.85 + intensity * 0.3}>
+    {recipe.effects.includes('water') && CITY.roads
+      .filter((road) => Math.abs(road.x - tile.x) + Math.abs(road.y - tile.y) <= 2)
+      .slice(0, 8)
+      .map((road) => {
+        const [rx, rz] = world(road.x, road.y);
+        const [wx, wz] = world(tile.x, tile.y);
+        return (
+          <mesh key={`wet-${road.x}-${road.y}`} rotation={[-Math.PI / 2, 0, 0]} position={[rx - wx, 0.07, rz - wz]}>
+            <circleGeometry args={[0.38, 16]} />
+            <meshStandardMaterial color="#3f97c2" transparent opacity={0.22} />
+          </mesh>
+        );
+      })}
+    {recipe.effects.includes('dark') && CITY.buildings
+      .filter((building) => Math.abs(building.x - tile.x) + Math.abs(building.y - tile.y) <= 2)
+      .slice(0, 8)
+      .map((building) => {
+        const [bx, bz] = world(building.x, building.y);
+        const [wx, wz] = world(tile.x, tile.y);
+        const h = BUILDING_PROFILE[building.kind].height;
+        return (
+          <mesh key={`dim-${building.id}`} position={[bx - wx, h * 0.5, bz - wz + 0.43]}>
+            <planeGeometry args={[0.62, h]} />
+            <meshBasicMaterial color="#0a1018" transparent opacity={0.28} depthTest={false} />
+          </mesh>
+        );
+      })}
     {recipe.effects.includes('dark') && (
       <>
         <mesh position={[0, height * 0.5, 0.44]}>
@@ -959,6 +994,544 @@ const PresetEffects3D = ({ recipe, height, smokeEnabled }: {
   </group>
 );
 
+/** Compact Three.js primitives for the authored incident compositions below. */
+const BBox = ({ p, s, c, rot, op }: {
+  readonly p: [number, number, number]; readonly s: [number, number, number];
+  readonly c: string; readonly rot?: [number, number, number]; readonly op?: number;
+}) => (
+  <mesh position={p} rotation={rot ?? [0, 0, 0]}>
+    <boxGeometry args={s} />
+    <meshStandardMaterial color={c} depthTest={false} transparent={op !== undefined} opacity={op ?? 1} />
+  </mesh>
+);
+
+const BCyl = ({ p, r, h, c, rot, op }: {
+  readonly p: [number, number, number]; readonly r: number | [number, number];
+  readonly h: number; readonly c: string; readonly rot?: [number, number, number]; readonly op?: number;
+}) => (
+  <mesh position={p} rotation={rot ?? [0, 0, 0]}>
+    <cylinderGeometry args={typeof r === 'number' ? [r, r, h, 10] : [r[0], r[1], h, 10]} />
+    <meshStandardMaterial color={c} depthTest={false} transparent={op !== undefined} opacity={op ?? 1} />
+  </mesh>
+);
+
+const BDisc = ({ p, r, c, op }: {
+  readonly p: [number, number, number]; readonly r: number; readonly c: string; readonly op?: number;
+}) => (
+  <mesh position={p} rotation={[-Math.PI / 2, 0, 0]}>
+    <circleGeometry args={[r, 22]} />
+    <meshStandardMaterial color={c} transparent opacity={op ?? 0.55} depthTest={false} />
+  </mesh>
+);
+
+const BLine = ({ pts, c, w = 1.6 }: {
+  readonly pts: readonly [number, number, number][]; readonly c: string; readonly w?: number;
+}) => <Line points={pts} color={c} lineWidth={w} />;
+
+const BDash = ({ pts, c, w = 1.4 }: {
+  readonly pts: readonly [number, number, number][]; readonly c: string; readonly w?: number;
+}) => <Line points={pts} color={c} lineWidth={w} dashed dashSize={0.1} gapSize={0.07} />;
+
+const BPanel = ({ p, s, c, emissive }: {
+  readonly p: [number, number, number]; readonly s: [number, number];
+  readonly c: string; readonly emissive?: string;
+}) => (
+  <mesh position={p}>
+    <planeGeometry args={s} />
+    <meshStandardMaterial color={c} emissive={emissive ?? '#000000'} emissiveIntensity={emissive ? 0.9 : 0} depthTest={false} />
+  </mesh>
+);
+
+/** Authored visual states for preview incidents 31–70. Each kind has a distinct
+ * composition in the 3D city; the generic recipe renderer is a live fallback. */
+type BespokeProps3D = {
+  readonly kind: IncidentVisualKind;
+  readonly height: number;
+  readonly smokeEnabled: boolean;
+};
+
+const BespokeEffects3D = (p: BespokeProps3D) => {
+  const { kind, height: h, smokeEnabled } = p;
+  switch (kind) {
+    case 'grid-cascade':
+      return (
+        <>
+          {[-0.38, 0, 0.38].map((off, index) => (
+            <group key={off} position={[off, 0, 0.35]}>
+              <BPanel p={[0, h * 0.5, 0]} s={[0.34, h]} c="#0a1018" />
+              {[-0.16, 0.16].map((win) => (
+                <BBox key={win} p={[win, h * (0.4 + index * 0.12), 0.02]} s={[0.07, 0.1, 0.02]} c={index === 0 ? '#3f4a52' : '#e8c46a'} />
+              ))}
+            </group>
+          ))}
+          <BLine pts={[[-0.4, h * 0.8, 0.4], [-0.18, h * 0.68, 0.42], [0.06, h * 0.74, 0.4], [0.4, h * 0.58, 0.42]]} c="#bfe8ff" w={2.2} />
+          <Crowd position={[0.6, 0, 0.55]} count={3} alarm />
+        </>
+      );
+    case 'transformer-explosion':
+      return (
+        <>
+          <HazardPerimeter radius={0.62} />
+          <BBox p={[0, h * 0.3, 0]} s={[0.62, h * 0.6, 0.5]} c="#20282e" />
+          <Flames position={[0, Math.max(0.55, h * 0.45), 0.3]} scale={1.2} count={6} />
+          <DenseSmoke position={[0.1, h + 0.1, 0]} enabled={smokeEnabled} heavy />
+          <Sparks position={[0, h * 0.5, 0.32]} count={14} spread={0.6} />
+          <Debris position={[0, 0, 0.28]} count={11} spread={0.5} color="#4a4139" />
+          <FlickerLight position={[0, 0.85, 0.2]} />
+        </>
+      );
+    case 'hospital-generator-failure':
+      return (
+        <>
+          <BPanel p={[0, h * 0.5, 0.44]} s={[0.76, h]} c="#0a1018" />
+          {[-0.22, 0, 0.22].map((off, index) => (
+            <BBox key={off} p={[off, h * (0.4 + index * 0.08), 0.46]} s={[0.12, 0.16, 0.02]} c="#e8c46a" />
+          ))}
+          <BBox p={[0.46, 0.22, 0.1]} s={[0.22, 0.42, 0.22]} c="#6b6259" />
+          <BCyl p={[0.46, 0.48, 0.1]} r={0.11} h={0.06} c="#d9a28c" />
+          <BLine pts={[[0.46, 0.52, 0.12], [0.46, 0.68, 0.12]]} c="#f07878" w={1.6} />
+          <FlickerLight position={[0, h * 0.6, 0.3]} color="#ff5d5d" intensity={0.8} />
+          <Crowd position={[-0.5, 0, 0.4]} count={3} />
+        </>
+      );
+    case 'avenue-blackout':
+      return (
+        <>
+          {[-0.55, -0.28, 0, 0.28, 0.55].map((off, index) => (
+            <group key={off}>
+              <BCyl p={[off, 0.35, 0]} r={0.018} h={0.7} c="#2f3c44" />
+              <mesh position={[off, 0.72, 0]}>
+                <sphereGeometry args={[0.05, 8, 8]} />
+                <meshStandardMaterial color={index === 2 ? '#e8c46a' : '#10161c'} emissive={index === 2 ? '#e8c46a' : '#000000'} emissiveIntensity={0.8} />
+              </mesh>
+            </group>
+          ))}
+          <BDisc p={[-0.2, 0.09, 0.3]} r={0.16} c="#f2c46a" op={0.5} />
+          <BDisc p={[0.28, 0.09, 0.34]} r={0.16} c="#f2c46a" op={0.4} />
+          <pointLight position={[0, 0.5, 0.25]} color="#ffd08a" intensity={0.35} distance={2.5} />
+        </>
+      );
+    case 'solar-array-damage':
+      return (
+        <>
+          {[-0.3, 0, 0.3].map((off, index) => (
+            <group key={off} rotation={[index === 1 ? -0.35 : -0.55, 0, index === 1 ? 0.3 : -0.2]} position={[off, 0.18, 0.1]}>
+              <BBox p={[0, 0, 0]} s={[0.26, 0.025, 0.3]} c={index === 1 ? '#3f4a52' : '#7bb7e8'} />
+              <BLine pts={[[-0.12, 0.02, -0.12], [-0.02, 0.02, 0.02], [0.1, 0.02, -0.08]]} c="#e8d9a3" w={1} />
+            </group>
+          ))}
+          <Debris position={[0, 0, 0.25]} count={9} spread={0.45} />
+          <Crowd position={[0.55, 0, 0.45]} count={2} />
+        </>
+      );
+    case 'treatment-contamination':
+      return (
+        <>
+          <InfraModel variant="tank" height={h} />
+          <BDisc p={[0, 0.34, 0.1]} r={0.19} c="#6f8a6a" op={0.85} />
+          <mesh position={[0, 0.7, 0.1]}>
+            <sphereGeometry args={[0.07, 8, 8]} />
+            <meshStandardMaterial color="#3a2a12" emissive="#e8c46a" emissiveIntensity={0.7} />
+          </mesh>
+          <BLine pts={[[0.24, 0.3, 0.1], [0.45, 0.3, 0.1], [0.45, 0.5, 0.1]]} c="#8a7b66" w={2} />
+          <WaterSurface position={[0.3, 0.08, 0.25]} radius={0.32} opacity={0.4} />
+        </>
+      );
+    case 'pump-station-failure':
+      return (
+        <>
+          <InfraModel variant="pump" height={h} />
+          <BLine pts={[[0, 0.85, 0], [0, 0.55, 0], [-0.1, 0.65, 0], [0, 0.55, 0], [0.1, 0.65, 0]]} c="#f07878" w={2} />
+          <WaterSurface position={[0, 0.07, 0.3]} radius={0.42} opacity={0.35} />
+          <BPanel p={[0.3, 0.42, 0.3]} s={[0.18, 0.1]} c="#101a23" emissive="#f07878" />
+        </>
+      );
+    case 'reservoir-valve-burst':
+      return (
+        <>
+          <InfraModel variant="valve" height={h} />
+          <WaterJet position={[0.12, 0.25, 0.14]} height={0.8} />
+          <WaterSurface position={[0.15, 0.08, 0.22]} radius={0.55} opacity={0.68} />
+          <Ripples radius={0.4} />
+          <Foam radius={0.48} />
+          <Cone position={[-0.5, 0, 0.4]} />
+        </>
+      );
+    case 'turbid-tap-water':
+      return (
+        <>
+          <BBox p={[0, h * 0.42, 0]} s={[0.6, h * 0.84, 0.5]} c="#c9b8a4" />
+          <BPanel p={[0, h * 0.5, 0.26]} s={[0.12, 0.18]} c="#18232a" />
+          <mesh position={[0, 0.42, 0.3]} scale={[0.6, 1, 0.6]}>
+            <sphereGeometry args={[0.12, 10, 10]} />
+            <meshStandardMaterial color="#a9a07e" transparent opacity={0.85} />
+          </mesh>
+          <BPanel p={[0.5, 0.36, 0.2]} s={[0.24, 0.12]} c="#3a2a12" emissive="#e8c46a" />
+          <Crowd position={[-0.55, 0, 0.4]} count={3} />
+        </>
+      );
+    case 'dry-fire-hydrant':
+      return (
+        <>
+          <InfraModel variant="hydrant" height={h} />
+          <BLine pts={[[0.15, 0.2, 0.14], [0.24, 0.1, 0.16]]} c="#8fa2aa" w={1.2} />
+          <IncidentVehicle variant="engineer" />
+          <BPanel p={[0.35, 0.6, 0.2]} s={[0.24, 0.1]} c="#3a2a12" emissive="#f07878" />
+        </>
+      );
+    case 'brown-water-main':
+      return (
+        <>
+          <BDisc p={[0, 0.07, 0.18]} r={0.55} c="#8a6a44" op={0.7} />
+          <BCyl p={[0, 0.32, 0.1]} r={0.09} h={0.55} c="#a4643f" rot={[0, 0, 0.2]} />
+          <Sparks position={[0, 0.55, 0.1]} count={8} spread={0.35} />
+          <Debris position={[0.2, 0, 0.3]} count={6} spread={0.3} color="#5c4a3a" />
+          <Barrier position={[0, 0, 0.5]} />
+        </>
+      );
+    case 'filtration-bed-damage':
+      return (
+        <>
+          {[-0.24, 0.24].map((off, index) => (
+            <group key={off}>
+              <BBox p={[off, 0.2, 0.1]} s={[0.38, 0.4, 0.32]} c="#8d98a1" />
+              <BDisc p={[off, 0.24, 0.28]} r={0.14} c="#6f8a6a" op={0.85} />
+              {index === 1 && <Debris position={[off, 0, 0.32]} count={6} spread={0.2} color="#5b7050" />}
+            </group>
+          ))}
+          <Barrier position={[0, 0, 0.55]} />
+          <BPanel p={[0, 0.6, 0.32]} s={[0.26, 0.1]} c="#101a23" emissive="#f07878" />
+        </>
+      );
+    case 'thunderstorm-front':
+      return (
+        <>
+          <mesh position={[0, h + 0.9, 0]}>
+            <sphereGeometry args={[0.6, 12, 8]} />
+            <meshStandardMaterial color="#3f474c" transparent opacity={0.8} />
+          </mesh>
+          <mesh position={[0.35, h + 1.1, 0]}>
+            <sphereGeometry args={[0.42, 12, 8]} />
+            <meshStandardMaterial color="#2f363b" transparent opacity={0.8} />
+          </mesh>
+          <BLine pts={[[-0.16, h + 0.75, 0.3], [0.02, h + 0.3, 0.32], [0.18, h + 0.6, 0.3], [0.34, h + 0.2, 0.32]]} c="#ffe4a3" w={3} />
+          <BDash pts={[[-0.4, h + 0.3, 0], [-0.5, 0.2, 0.05]]} c="#9fc6dd" w={1.3} />
+          <BDash pts={[[0.4, h + 0.3, 0], [0.3, 0.2, 0.05]]} c="#9fc6dd" w={1.3} />
+          <FlickerLight position={[0, h + 0.5, 0]} color="#bfe8ff" intensity={1.2} />
+        </>
+      );
+    case 'heavy-rain-warning':
+      return (
+        <>
+          {[-0.4, -0.15, 0.15, 0.4].map((off) => (
+            <BDash key={off} pts={[[off, h + 0.5, 0], [off - 0.12, 0.12, 0.05]]} c="#9fc6dd" w={1.2} />
+          ))}
+          <WaterSurface position={[0, 0.08, 0.15]} radius={0.55} opacity={0.6} />
+          <Ripples radius={0.38} />
+          <Foam radius={0.4} />
+        </>
+      );
+    case 'heatwave':
+      return (
+        <>
+          <BDisc p={[0, 0.06, 0]} r={0.62} c="#f2a65a" op={0.32} />
+          <pointLight position={[0, 1.2, 0]} color="#ffd08a" intensity={0.9} distance={3} />
+          <BBox p={[0.45, 0.42, 0.1]} s={[0.5, 0.03, 0.4]} c="#b09d85" />
+          {[-0.15, 0.15].map((off) => <BCyl key={off} p={[0.45 + off, 0.22, 0.1]} r={0.02} h={0.42} c="#8a795f" />)}
+          <Crowd position={[0.45, 0, 0.4]} count={4} />
+        </>
+      );
+    case 'high-wind-event':
+      return (
+        <>
+          <BDash pts={[[-0.6, 0.75, 0], [-0.1, 0.8, 0], [0.4, 0.72, 0], [0.7, 0.76, 0]]} c="#c9d6dc" w={1.4} />
+          <BDash pts={[[-0.5, 0.45, 0.2], [0, 0.5, 0.2], [0.5, 0.44, 0.2]]} c="#c9d6dc" w={1.1} />
+          <BCyl p={[-0.25, 0.3, 0]} r={0.04} h={0.6} c="#6f8a6a" rot={[0, 0, 0.4]} />
+          <mesh position={[-0.1, 0.62, 0]} rotation={[0, 0, -0.4]}>
+            <sphereGeometry args={[0.22, 8, 6]} />
+            <meshStandardMaterial color="#6f8a6a" />
+          </mesh>
+          <Debris position={[0.35, 0, 0.25]} count={12} spread={0.6} />
+        </>
+      );
+    case 'dense-fog-bank':
+      return (
+        <>
+          <DenseSmoke position={[0, 0.4, 0]} enabled heavy={false} />
+          <DenseSmoke position={[0.45, 0.6, 0.3]} enabled heavy={false} />
+          <BDash pts={[[-0.5, 0.12, 0.5], [0.5, 0.12, 0.5]]} c="#cfdde3" w={1} />
+        </>
+      );
+    case 'hailstorm':
+      return (
+        <>
+          <Sparks position={[0, 0.6, 0]} count={16} spread={0.6} />
+          <BBox p={[0, 0.38, 0.28]} s={[0.7, 0.04, 0.45]} c="#b09d85" rot={[0, 0, 0.08]} />
+          <BBox p={[0, 0.34, 0.5]} s={[0.7, 0.03, 0.1]} c="#d96f4a" rot={[0, 0, 0.08]} />
+          <WaterSurface position={[0, 0.07, 0.2]} radius={0.5} opacity={0.45} />
+        </>
+      );
+    case 'ice-storm':
+      return (
+        <>
+          <BLine pts={[[-0.5, h * 0.7, 0], [0, h * 0.76, 0], [0.5, h * 0.7, 0]]} c="#dff1f5" w={2.6} />
+          <BDisc p={[0, 0.06, 0.1]} r={0.6} c="#bfe8ff" op={0.45} />
+          <BLine pts={[[-0.35, 0.12, 0.35], [0.35, 0.12, 0.35]]} c="#eaf7ff" w={1.2} />
+          <Cone position={[-0.5, 0, 0.45]} />
+          <Cone position={[0.5, 0, 0.45]} />
+        </>
+      );
+    case 'shelter-overflow':
+      return (
+        <>
+          <BBox p={[0, h * 0.45, 0]} s={[0.85, h * 0.9, 0.6]} c="#9fb6bd" />
+          <BPanel p={[0, h * 0.4, 0.31]} s={[0.3, 0.28]} c="#18232a" />
+          <BPanel p={[0.55, h * 0.7, 0.32]} s={[0.34, 0.16]} c="#3a2a12" emissive="#f07878" />
+          <Crowd position={[0, 0, 0.55]} count={9} alarm />
+          <Barrier position={[0, 0, 0.7]} />
+        </>
+      );
+    case 'temporary-shelter-collapse':
+      return (
+        <>
+          <BBox p={[0, 0.3, 0]} s={[0.8, 0.35, 0.5]} c="#b09d85" rot={[0, 0, 0.18]} />
+          <BBox p={[0.2, 0.12, 0.25]} s={[0.4, 0.25, 0.4]} c="#8a795f" rot={[0, 0.4, -0.3]} />
+          <BCyl p={[-0.35, 0.25, 0]} r={0.02} h={0.5} c="#5c6870" rot={[0, 0, -0.4]} />
+          <BCyl p={[0.35, 0.25, 0]} r={0.02} h={0.5} c="#5c6870" rot={[0, 0, 0.4]} />
+          <Debris position={[0, 0, 0.4]} count={10} spread={0.5} />
+          <Crowd position={[0.55, 0, 0.5]} count={5} alarm />
+        </>
+      );
+    case 'evacuation-route-blocked':
+      return (
+        <>
+          <IncidentVehicle variant="bus" />
+          <group position={[0.5, 0, 0.2]}><IncidentVehicle variant="bus" /></group>
+          <Barrier position={[-0.1, 0, 0.6]} />
+          <BDash pts={[[0.2, 0.45, 0.35], [0.55, 0.6, 0.35], [0.75, 0.45, 0.35]]} c="#8fd3b8" w={1.6} />
+          <Crowd position={[-0.45, 0, 0.5]} count={5} alarm />
+        </>
+      );
+    case 'school-lockdown':
+      return (
+        <>
+          <BBox p={[0, h * 0.45, 0]} s={[0.85, h * 0.9, 0.6]} c="#c9b8a4" />
+          <BPanel p={[0, h * 0.28, 0.31]} s={[0.2, 0.3]} c="#2f3c44" emissive="#f07878" />
+          <BPanel p={[0, h * 0.72, 0.32]} s={[0.6, 0.16]} c="#3a2a12" emissive="#f07878" />
+          {[-0.24, 0.24].map((off) => (
+            <BBox key={off} p={[off, h * 0.55, 0.32]} s={[0.14, 0.14, 0.02]} c="#e8c46a" />
+          ))}
+        </>
+      );
+    case 'nursing-home-evacuation':
+      return (
+        <>
+          <IncidentVehicle variant="bus" />
+          <group position={[0.5, 0, 0.35]}>
+            <mesh position={[0, 0.45, 0]}><torusGeometry args={[0.12, 0.025, 8, 14]} /><meshStandardMaterial color="#8fd3b8" /></mesh>
+            <BLine pts={[[0, 0.45, 0], [0, 0.18, 0], [-0.12, 0.08, 0], [0.12, 0.08, 0]]} c="#8fd3b8" w={1.6} />
+          </group>
+          <Crowd position={[-0.4, 0, 0.5]} count={4} alarm />
+          <BDash pts={[[-0.1, 0.1, 0.6], [0.6, 0.1, 0.6]]} c="#8fd3b8" w={1.2} />
+        </>
+      );
+    case 'displaced-families-arrival':
+      return (
+        <>
+          <BBox p={[0, h * 0.45, 0]} s={[0.9, h * 0.9, 0.6]} c="#9fb6bd" />
+          <BPanel p={[0, h * 0.72, 0.32]} s={[0.62, 0.16]} c="#3a2a12" emissive="#8fd3b8" />
+          <BPanel p={[0, h * 0.32, 0.31]} s={[0.3, 0.3]} c="#18232a" />
+          <Crowd position={[0, 0, 0.58]} count={7} />
+          <BDash pts={[[-0.6, 0.1, 0.62], [0.6, 0.1, 0.62]]} c="#8fd3b8" w={1} />
+        </>
+      );
+    case 'night-cold-exposure':
+      return (
+        <>
+          <mesh position={[0.55, h + 0.4, -0.1]}>
+            <sphereGeometry args={[0.18, 10, 10]} />
+            <meshStandardMaterial color="#c9d6dc" emissive="#7bb7e8" emissiveIntensity={0.4} />
+          </mesh>
+          <Crowd position={[0, 0, 0.35]} count={5} alarm />
+          <BBox p={[0, 0.12, 0.3]} s={[0.85, 0.04, 0.4]} c="#7bb7e8" op={0.65} />
+          <BBox p={[0.5, 0.14, -0.1]} s={[0.22, 0.24, 0.22]} c="#8a795f" />
+          <BPanel p={[0.5, 0.3, 0.03]} s={[0.14, 0.14]} c="#101a23" emissive="#8fd3b8" />
+        </>
+      );
+    case 'cell-tower-down':
+      return (
+        <>
+          <group rotation={[0, 0, 0.38]}>
+            <InfraModel variant="tower" height={h} />
+          </group>
+          <mesh position={[0.3, h * 0.6, 0.2]}>
+            <sphereGeometry args={[0.06, 8, 8]} />
+            <meshStandardMaterial color="#10161c" emissive="#f07878" emissiveIntensity={0.6} />
+          </mesh>
+          <BBox p={[-0.42, 0.22, 0.3]} s={[0.28, 0.3, 0.25]} c="#3f4a52" />
+          <Crowd position={[0.5, 0, 0.5]} count={3} />
+        </>
+      );
+    case 'emergency-radio-failure':
+      return (
+        <>
+          <BBox p={[0, 0.22, 0.1]} s={[0.36, 0.38, 0.26]} c="#5c6870" />
+          <BPanel p={[0, 0.28, 0.24]} s={[0.22, 0.12]} c="#101a23" emissive="#7bb7e8" />
+          <BDash pts={[[0.2, 0.5, 0.15], [0.45, 0.75, 0.15], [0.7, 0.5, 0.15]]} c="#7bb7e8" w={1.4} />
+          <BLine pts={[[0.25, 0.55, 0.18], [0.65, 0.85, 0.18]]} c="#f07878" w={2} />
+          <Crowd position={[-0.5, 0, 0.4]} count={3} alarm />
+        </>
+      );
+    case 'fiber-cut':
+      return (
+        <>
+          <BDisc p={[0, 0.07, 0.15]} r={0.42} c="#8a7b66" op={0.85} />
+          <BLine pts={[[-0.4, 0.1, 0.15], [-0.08, 0.12, 0.15]]} c="#f07878" w={2} />
+          <BLine pts={[[0.08, 0.12, 0.15], [0.4, 0.1, 0.15]]} c="#ffe4a3" w={2} />
+          <mesh position={[0, 0.16, 0.15]}>
+            <sphereGeometry args={[0.05, 8, 8]} />
+            <meshStandardMaterial color="#ffe4a3" emissive="#ffe4a3" emissiveIntensity={1} />
+          </mesh>
+          <Crowd position={[0.5, 0, 0.45]} count={3} />
+          <Cone position={[-0.5, 0, 0.45]} />
+        </>
+      );
+    case 'call-centre-overload':
+      return (
+        <>
+          <BBox p={[0, h * 0.45, 0]} s={[0.85, h * 0.9, 0.6]} c="#9fb6bd" />
+          {[-0.25, 0, 0.25].map((off, index) => (
+            <BBox key={off} p={[off, h * 0.45, 0.32]} s={[0.14, 0.1, 0.02]} c="#f07878" op={0.4 + index * 0.25} />
+          ))}
+          <BPanel p={[0, h * 0.72, 0.32]} s={[0.6, 0.16]} c="#3a2a12" emissive="#f07878" />
+          <Crowd position={[0.55, 0, 0.5]} count={4} alarm />
+        </>
+      );
+    case 'public-alert-failure':
+      return (
+        <>
+          <BCyl p={[0, h * 0.5, 0]} r={0.09} h={0.7} c="#b23c38" />
+          <mesh position={[0, h + 0.05, 0]}>
+            <sphereGeometry args={[0.12, 10, 10]} />
+            <meshStandardMaterial color="#7a2f2a" />
+          </mesh>
+          <BDash pts={[[-0.35, h * 0.75, 0.1], [0, h + 0.2, 0.1], [0.35, h * 0.75, 0.1]]} c="#7bb7e8" w={1.3} />
+          <BLine pts={[[-0.25, h * 0.8, 0.2], [0.25, h + 0.15, 0.2]]} c="#f07878" w={2} />
+          <BPanel p={[0.45, 0.4, 0.25]} s={[0.28, 0.12]} c="#3a2a12" emissive="#f07878" />
+        </>
+      );
+    case 'weather-radar-offline':
+      return (
+        <>
+          <InfraModel variant="radar" height={h} />
+          <BPanel p={[0.5, 0.4, 0.28]} s={[0.3, 0.22]} c="#10161c" />
+          <BLine pts={[[0.38, 0.5, 0.3], [0.62, 0.3, 0.3]]} c="#f07878" w={1.6} />
+          <Crowd position={[-0.45, 0, 0.4]} count={2} />
+        </>
+      );
+    case 'digital-signage-jamming':
+      return (
+        <>
+          <BBox p={[0, h * 0.55, 0]} s={[0.1, h, 0.1]} c="#5c6870" />
+          <BPanel p={[0, h * 0.85, 0.08]} s={[0.8, 0.42]} c="#101a23" />
+          <BBox p={[-0.2, h * 0.92, 0.1]} s={[0.34, 0.05, 0.02]} c="#7bb7e8" />
+          <BBox p={[0.06, h * 0.84, 0.1]} s={[0.46, 0.05, 0.02]} c="#f07878" />
+          <BBox p={[-0.12, h * 0.76, 0.1]} s={[0.56, 0.05, 0.02]} c="#e8c46a" />
+          <FlickerLight position={[0, h * 0.85, 0.15]} color="#7bb7e8" intensity={0.7} />
+        </>
+      );
+    case 'stranded-delivery-van':
+      return (
+        <>
+          <IncidentVehicle variant="van" />
+          <group position={[0.35, 0, 0.28]}>
+            <BBox p={[0, 0.12, 0]} s={[0.2, 0.22, 0.2]} c="#b09d85" />
+          </group>
+          <Barrier position={[0.5, 0, 0.5]} />
+          <BDash pts={[[-0.5, 0.5, 0.3], [-0.1, 0.65, 0.3], [0.2, 0.5, 0.3]]} c="#e8c46a" w={1.5} />
+        </>
+      );
+    case 'warehouse-roof-collapse':
+      return (
+        <>
+          <BBox p={[0, h * 0.32, 0]} s={[0.9, h * 0.64, 0.6]} c="#7f8a91" />
+          <BBox p={[0, h * 0.68, 0]} s={[0.85, 0.06, 0.58]} c="#4a565e" rot={[0, 0, 0.14]} />
+          <BBox p={[0.28, h * 0.5, 0.1]} s={[0.28, 0.35, 0.3]} c="#3f4a52" rot={[0.3, 0, 0.5]} />
+          <Debris position={[0, 0, 0.38]} count={13} spread={0.55} />
+          {[-0.25, 0, 0.25].map((off) => <BBox key={off} p={[off, 0.1, 0.42]} s={[0.2, 0.18, 0.2]} c="#b09d85" />)}
+          <Cone position={[-0.55, 0, 0.55]} />
+        </>
+      );
+    case 'cargo-spill-at-depot':
+      return (
+        <>
+          {[
+            { off: -0.32, rot: [0, 0, -0.9] as [number, number, number] },
+            { off: 0, rot: [0, 0.4, 0.25] as [number, number, number] },
+            { off: 0.32, rot: [0, 0, 0.7] as [number, number, number] },
+          ].map((item) => (
+            <BBox key={item.off} p={[item.off, 0.18, 0.2]} s={[0.3, 0.32, 0.3]} c="#b09d85" rot={item.rot} />
+          ))}
+          <Debris position={[0, 0, 0.45]} count={12} spread={0.55} />
+          <Barrier position={[0, 0, 0.62]} />
+        </>
+      );
+    case 'fuel-tanker-leak':
+      return (
+        <>
+          <IncidentVehicle variant="tanker" />
+          <BDisc p={[0.3, 0.07, 0.3]} r={0.6} c="#3a3230" op={0.8} />
+          <BLine pts={[[0.05, 0.25, 0.25], [0.3, 0.12, 0.35]]} c="#5c4a3a" w={2} />
+          <HazardPerimeter radius={0.72} />
+          <Cone position={[-0.6, 0, 0.5]} />
+          <Cone position={[0.6, 0, 0.5]} />
+        </>
+      );
+    case 'medical-supply-shortage':
+      return (
+        <>
+          <BBox p={[0, h * 0.42, 0]} s={[0.8, h * 0.84, 0.5]} c="#9fb6bd" />
+          {[-0.22, 0, 0.22].map((off) => (
+            <group key={off}>
+              <BBox p={[off, h * 0.28, 0.26]} s={[0.18, 0.02, 0.02]} c="#4a565e" />
+              <BBox p={[off, h * 0.5, 0.26]} s={[0.18, 0.02, 0.02]} c="#4a565e" />
+            </group>
+          ))}
+          <IncidentVehicle variant="van" />
+          <BPanel p={[0.45, 0.6, 0.25]} s={[0.16, 0.16]} c="#101a23" emissive="#8fd3b8" />
+        </>
+      );
+    case 'grocery-stockout':
+      return (
+        <>
+          {[-0.32, 0, 0.32].map((off) => (
+            <group key={off}>
+              <BBox p={[off, 0.24, 0]} s={[0.28, 0.48, 0.3]} c="#c9b8a4" />
+              <BBox p={[off, 0.42, 0.16]} s={[0.24, 0.02, 0.02]} c="#8a795f" />
+            </group>
+          ))}
+          <BBox p={[0.6, 0.14, 0.2]} s={[0.24, 0.26, 0.24]} c="#b09d85" />
+          <BPanel p={[0.6, 0.32, 0.33]} s={[0.14, 0.14]} c="#101a23" emissive="#8fd3b8" />
+          <Crowd position={[-0.55, 0, 0.45]} count={3} />
+        </>
+      );
+    case 'rail-freight-derailment':
+      return (
+        <>
+          <BLine pts={[[-0.7, 0.08, 0.4], [-0.2, 0.08, 0.38], [0.25, 0.08, 0.42], [0.7, 0.08, 0.38]]} c="#5c6870" w={2.4} />
+          <BBox p={[-0.25, 0.22, 0.1]} s={[0.42, 0.3, 0.34]} c="#8a7b66" rot={[0, 0, -0.45]} />
+          <BBox p={[0.3, 0.2, 0.28]} s={[0.42, 0.3, 0.34]} c="#6b6259" rot={[0.3, 0, 0.55]} />
+          <BBox p={[0.05, 0.12, 0.5]} s={[0.18, 0.18, 0.18]} c="#b09d85" rot={[0, 0.4, 0.2]} />
+          <Debris position={[0, 0, 0.5]} count={12} spread={0.6} />
+          <Cone position={[-0.65, 0, 0.55]} />
+          <Cone position={[0.65, 0, 0.55]} />
+        </>
+      );
+    default:
+      return null;
+  }
+};
+
 export const IncidentVisuals3D = (props: Props) => (
   <>
     {props.incidents.map((incident) => {
@@ -974,7 +1547,7 @@ export const IncidentVisuals3D = (props: Props) => (
       return (
         <group key={`${visual.kind}-${incident.id}`} position={[wx, 0, wz]}>
           <AttentionBeacon color={alert} height={beaconHeight} />
-          <group scale={scaleFor(visual.kind)}>
+          <group scale={scaleFor(visual.kind) * (0.88 + visual.intensity * 0.24)}>
             <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
               <ringGeometry args={[0.72, 0.86, 40]} />
               <meshBasicMaterial depthTest={false} color={alert} transparent opacity={0.38} side={THREE.DoubleSide} />
@@ -1166,77 +1739,117 @@ export const IncidentVisuals3D = (props: Props) => (
 
           {visual.kind === 'substation-fire' && (
             <>
-              <HazardPerimeter radius={0.58} />
+              <HazardPerimeter radius={0.62} />
               <mesh position={[0, height * 0.3, 0]}>
-                <boxGeometry args={[0.5, height * 0.6, 0.45]} />
-                <meshStandardMaterial color="#2f3c44" />
+                <boxGeometry args={[0.55, height * 0.6, 0.45]} />
+                <meshStandardMaterial color="#26323a" />
               </mesh>
               {[-0.18, 0.18].map((offset) => (
-                <mesh key={offset} position={[offset, height * 0.35, 0.25]}>
-                  <cylinderGeometry args={[0.09, 0.09, height * 0.5, 8]} />
-                  <meshStandardMaterial color="#6b6259" emissive="#f2a65a" emissiveIntensity={0.5} />
-                </mesh>
+                <group key={offset}>
+                  <mesh position={[offset, height * 0.35, 0.25]}>
+                    <cylinderGeometry args={[0.1, 0.1, height * 0.5, 8]} />
+                    <meshStandardMaterial color="#4a565e" emissive="#f2703d" emissiveIntensity={0.8} />
+                  </mesh>
+                  {[0.25, 0.38, 0.51].map((y) => (
+                    <mesh key={y} position={[offset, height * y, 0.31]}>
+                      <boxGeometry args={[0.14, 0.015, 0.02]} />
+                      <meshStandardMaterial color="#ff9a4a" emissive="#ff7a3d" emissiveIntensity={1.1} />
+                    </mesh>
+                  ))}
+                </group>
               ))}
-              <Line points={[[-0.35, height * 0.72, 0.3], [-0.16, height * 0.6, 0.32], [-0.22, height * 0.58, 0.34], [0.12, height * 0.48, 0.32]]} color="#bfe8ff" lineWidth={2.2} />
-              <Sparks position={[0, height * 0.5, 0.3]} count={12} spread={0.5} />
-              <Flames position={[0, 0.2, 0.3]} scale={0.85} count={4} />
+              <Line points={[[-0.38, height * 0.78, 0.32], [-0.18, height * 0.64, 0.34], [-0.26, height * 0.6, 0.36], [0.12, height * 0.5, 0.34], [0.04, height * 0.46, 0.36], [0.36, height * 0.66, 0.34]]} color="#bfe8ff" lineWidth={2.4} />
+              <Line points={[[0.3, height * 0.8, 0.32], [0.16, height * 0.68, 0.34], [0.24, height * 0.64, 0.36], [-0.1, height * 0.54, 0.34]]} color="#ffe4a3" lineWidth={1.6} />
+              <Sparks position={[0, height * 0.55, 0.3]} count={14} spread={0.55} />
+              <Flames position={[0, 0.2, 0.3]} scale={0.95} count={5} />
+              <Debris position={[0.2, 0, 0.4]} count={8} spread={0.4} color="#4a4139" />
               <DenseSmoke position={[0.1, height + 0.1, 0]} enabled={props.smokeEnabled} heavy />
-              <FlickerLight position={[0, 0.8, 0.2]} color="#bfe8ff" intensity={1.6} />
+              <EmergencyVehicles center={[0, 0]} />
+              <FlickerLight position={[0, 0.9, 0.2]} color="#bfe8ff" intensity={1.8} />
             </>
           )}
 
           {visual.kind === 'market-stall-fire' && (
             <>
-              <HazardPerimeter radius={0.55} />
-              {[-0.28, 0, 0.28].map((offset, index) => (
+              <HazardPerimeter radius={0.6} />
+              {[-0.3, 0, 0.3].map((offset, index) => (
                 <group key={offset}>
-                  <mesh position={[offset, 0.24, 0.3]}>
+                  <mesh position={[offset, 0.22, 0.28]}>
                     <boxGeometry args={[0.28, 0.3, 0.24]} />
-                    <meshStandardMaterial color={index % 2 ? '#d96f4a' : '#e8c46a'} />
+                    <meshStandardMaterial color={index === 1 ? '#8f4a32' : '#9fb6bd'} />
                   </mesh>
-                  <mesh position={[offset, 0.45, 0.3]} rotation={[0, 0, 0.15]}>
-                    <boxGeometry args={[0.3, 0.04, 0.26]} />
-                    <meshStandardMaterial color="#e8c46a" />
+                  <mesh position={[offset, 0.44, 0.3]} rotation={[0, 0, index === 1 ? -0.12 : 0.1]}>
+                    <boxGeometry args={[0.32, 0.03, 0.28]} />
+                    <meshStandardMaterial color={index === 1 ? '#f07878' : '#d96f4a'} />
                   </mesh>
-                  <Flames position={[offset, 0.32, 0.4]} scale={0.45} count={2} />
+                  <mesh position={[offset - 0.06, 0.08, 0.42]}>
+                    <boxGeometry args={[0.08, 0.08, 0.08]} />
+                    <meshStandardMaterial color="#b09d85" />
+                  </mesh>
+                  <mesh position={[offset + 0.06, 0.08, 0.42]}>
+                    <boxGeometry args={[0.08, 0.08, 0.08]} />
+                    <meshStandardMaterial color="#b09d85" />
+                  </mesh>
+                  <Flames position={[offset, 0.3, 0.42]} scale={0.55} count={3} />
+                  <Sparks position={[offset, 0.45, 0.4]} count={5} spread={0.2} />
                 </group>
               ))}
-              <Debris position={[0, 0, 0.45]} count={8} spread={0.4} color="#8a6a3c" />
-              <DenseSmoke position={[0, 0.8, 0]} enabled={props.smokeEnabled} heavy={false} />
-              <Crowd position={[0.7, 0, 0.6]} count={5} alarm />
-              <FlickerLight position={[0, 0.5, 0.3]} />
+              <Debris position={[0, 0, 0.48]} count={10} spread={0.45} color="#8a6a3c" />
+              <DenseSmoke position={[0, 0.9, 0]} enabled={props.smokeEnabled} />
+              <Crowd position={[0.75, 0, 0.62]} count={6} alarm />
+              <EmergencyVehicles center={[0, 0]} />
+              <FlickerLight position={[0, 0.6, 0.3]} />
             </>
           )}
 
           {visual.kind === 'parkland-wildfire' && (
             <>
-              <HazardPerimeter radius={0.72} />
-              {([[-0.32, 0.1], [0, -0.18], [0.32, 0.12]] as const).map(([x, z], index) => (
+              <HazardPerimeter radius={0.78} />
+              {([[-0.38, 0.12], [-0.12, -0.2], [0.18, 0.18], [0.42, -0.08]] as const).map(([x, z], index) => (
                 <group key={index} position={[x, 0, z]}>
-                  <mesh position={[0, 0.28, 0]}>
-                    <coneGeometry args={[0.18, 0.56, 6]} />
-                    <meshStandardMaterial color="#3f5f45" />
+                  <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                    <circleGeometry args={[0.22, 14]} />
+                    <meshStandardMaterial color="#4a4035" transparent opacity={0.75} />
                   </mesh>
-                  <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                    <circleGeometry args={[0.2, 12]} />
-                    <meshStandardMaterial color="#4a4035" transparent opacity={0.7} />
+                  <mesh position={[0, 0.3, 0]}>
+                    <coneGeometry args={[0.19, 0.6, 6]} />
+                    <meshStandardMaterial color={index % 2 ? '#334f3a' : '#3f5f45'} />
                   </mesh>
-                  <Flames position={[0, 0.12, 0]} scale={0.5} count={2} />
+                  <mesh position={[0, 0.22, 0.02]}>
+                    <coneGeometry args={[0.14, 0.42, 6]} />
+                    <meshStandardMaterial color="#5f3f2e" transparent opacity={0.85} />
+                  </mesh>
+                  <Flames position={[0, 0.14, 0]} scale={0.6} count={3} />
+                  <Sparks position={[0, 0.4, 0]} count={5} spread={0.22} />
                 </group>
               ))}
-              <DenseSmoke position={[0, 0.9, 0]} enabled={props.smokeEnabled} heavy />
-              <Sparks position={[0, 0.5, 0]} count={10} spread={0.6} />
-              <FlickerLight position={[0, 0.6, 0]} />
+              <Line points={[[-0.55, 0.05, 0.35], [-0.2, 0.05, 0.42], [0.2, 0.05, 0.36], [0.55, 0.05, 0.42]]} color="#f2a65a" lineWidth={2} dashed dashSize={0.12} gapSize={0.08} />
+              <Debris position={[0, 0, 0.35]} count={11} spread={0.5} color="#5f5140" />
+              <DenseSmoke position={[0, 1, 0]} enabled={props.smokeEnabled} heavy />
+              <Crowd position={[-0.75, 0, 0.45]} count={4} alarm />
+              <FlickerLight position={[0, 0.7, 0]} />
             </>
           )}
 
           {visual.kind === 'hospital-wing-fire' && (
             <>
-              <HazardPerimeter radius={0.62} />
+              <HazardPerimeter radius={0.66} />
               <SootAndWindows height={height} />
-              <Flames position={[0, height * 0.62, 0.45]} scale={0.7} count={4} />
+              {[-0.22, 0, 0.22].map((offset, index) => (
+                <group key={offset}>
+                  <Flames position={[offset, height * 0.64, 0.45]} scale={0.65} count={3} />
+                  <Sparks position={[offset, height * 0.7, 0.46]} count={5} spread={0.2} />
+                  {index === 1 && <DenseSmoke position={[offset, height * 0.72, 0.46]} enabled={props.smokeEnabled} />}
+                </group>
+              ))}
+              <mesh position={[0, 0.24, 0.5]}>
+                <boxGeometry args={[0.44, 0.16, 0.24]} />
+                <meshStandardMaterial color="#eaf2f4" />
+              </mesh>
+              <Line points={[[-0.08, 0.3, 0.63], [0.08, 0.3, 0.63]]} color="#ff5d5d" lineWidth={2} />
+              <Line points={[[0, 0.22, 0.63], [0, 0.38, 0.63]]} color="#ff5d5d" lineWidth={2} />
               <DenseSmoke position={[0, height + 0.05, 0.2]} enabled={props.smokeEnabled} heavy />
-              <Crowd position={[0.7, 0, 0.6]} count={6} alarm />
+              <Crowd position={[0.75, 0, 0.62]} count={7} alarm />
               <EmergencyVehicles center={[0, 0]} />
               <FlickerLight position={[0, height * 0.7, 0.2]} />
             </>
@@ -1244,114 +1857,197 @@ export const IncidentVisuals3D = (props: Props) => (
 
           {visual.kind === 'ambulance-backlog' && (
             <>
-              <mesh position={[0, height * 0.3, 0.42]}>
-                <boxGeometry args={[0.5, 0.35, 0.06]} />
-                <meshStandardMaterial color="#2f3c44" />
+              <mesh position={[0, height * 0.32, 0.42]}>
+                <boxGeometry args={[0.54, 0.38, 0.06]} />
+                <meshStandardMaterial color="#26323a" />
+              </mesh>
+              <mesh position={[0, height * 0.42, 0.46]}>
+                <planeGeometry args={[0.38, 0.1]} />
+                <meshBasicMaterial color="#eaf2f4" />
               </mesh>
               {[0, 1, 2].map((index) => (
-                <group key={index} position={[(index - 1) * 0.34, 0, 0.72 + (index % 2) * 0.12]} rotation={[0, (index - 1) * 0.15, 0]}>
-                  <mesh position={[0, 0.13, 0]}>
-                    <boxGeometry args={[0.34, 0.2, 0.22]} />
+                <group key={index} position={[(index - 1) * 0.37, 0, 0.75 + (index % 2) * 0.13]} rotation={[0, (index - 1) * 0.16, 0]}>
+                  <mesh position={[0, 0.14, 0]}>
+                    <boxGeometry args={[0.38, 0.22, 0.24]} />
                     <meshStandardMaterial color="#eaf2f4" />
                   </mesh>
-                  <mesh position={[0, 0.2, 0.12]}>
-                    <boxGeometry args={[0.05, 0.12, 0.02]} />
-                    <meshStandardMaterial color="#ff5d5d" />
+                  <mesh position={[-0.1, 0.22, 0.13]}>
+                    <boxGeometry args={[0.12, 0.12, 0.02]} />
+                    <meshStandardMaterial color="#4a565e" />
                   </mesh>
-                  <mesh position={[0, 0.27, 0]}>
-                    <boxGeometry args={[0.08, 0.03, 0.08]} />
-                    <meshStandardMaterial color={index % 2 === 0 ? '#7bb7e8' : '#f07878'} emissive={index % 2 === 0 ? '#7bb7e8' : '#f07878'} emissiveIntensity={1.2} />
+                  <Line points={[[0.04, 0.16, 0.14], [0.04, 0.26, 0.14]]} color="#ff5d5d" lineWidth={1.8} />
+                  <Line points={[[-0.01, 0.21, 0.14], [0.09, 0.21, 0.14]]} color="#ff5d5d" lineWidth={1.8} />
+                  <mesh position={[0, 0.3, 0]}>
+                    <boxGeometry args={[0.1, 0.035, 0.09]} />
+                    <meshStandardMaterial color={index % 2 === 0 ? '#7bb7e8' : '#f07878'} emissive={index % 2 === 0 ? '#7bb7e8' : '#f07878'} emissiveIntensity={1.4} />
                   </mesh>
+                  {[-0.12, 0.12].map((offset) => (
+                    <mesh key={offset} position={[offset, 0.05, 0.14]} rotation={[Math.PI / 2, 0, 0]}>
+                      <cylinderGeometry args={[0.045, 0.045, 0.03, 8]} />
+                      <meshStandardMaterial color="#171d24" />
+                    </mesh>
+                  ))}
                 </group>
               ))}
-              <Crowd position={[0.2, 0, 0.35]} count={5} alarm />
+              <Line points={[[-0.55, 0.06, 1.0], [-0.2, 0.06, 0.92], [0.2, 0.06, 0.96], [0.55, 0.06, 1.0]]} color="#f2a65a" lineWidth={1.6} dashed dashSize={0.1} gapSize={0.07} />
+              <Crowd position={[0.2, 0, 0.35]} count={6} alarm />
+              <mesh position={[0.5, 0.12, 0.4]}>
+                <boxGeometry args={[0.3, 0.08, 0.16]} />
+                <meshStandardMaterial color="#dfe8ea" />
+              </mesh>
             </>
           )}
 
           {visual.kind === 'clinic-blackout' && (
             <>
               <mesh position={[0, height * 0.5, 0.43]}>
-                <planeGeometry args={[0.75, height]} />
-                <meshBasicMaterial color="#0a1018" transparent opacity={0.8} depthTest={false} />
+                <planeGeometry args={[0.76, height]} />
+                <meshBasicMaterial color="#0a1018" transparent opacity={0.85} depthTest={false} />
               </mesh>
               <SootAndWindows height={height} glow={false} />
-              {[-0.2, 0.2].map((offset) => (
-                <mesh key={offset} position={[offset, height * 0.45, 0.45]}>
-                  <boxGeometry args={[0.09, 0.07, 0.03]} />
-                  <meshStandardMaterial color="#ff5d5d" emissive="#ff4444" emissiveIntensity={1.1} />
+              {[-0.24, 0, 0.24].map((offset) => (
+                <mesh key={offset} position={[offset, height * 0.55, 0.46]}>
+                  <planeGeometry args={[0.1, 0.14]} />
+                  <meshBasicMaterial color="#141d26" transparent opacity={0.9} depthTest={false} />
                 </mesh>
               ))}
-              <mesh position={[0.38, 0.2, 0.2]}>
-                <boxGeometry args={[0.18, 0.35, 0.18]} />
-                <meshStandardMaterial color="#7bb7e8" emissive="#3f97c2" emissiveIntensity={0.5} />
+              {[-0.22, 0.22].map((offset) => (
+                <group key={offset}>
+                  <mesh position={[offset, height * 0.45, 0.47]}>
+                    <boxGeometry args={[0.11, 0.08, 0.03]} />
+                    <meshStandardMaterial color="#ff5d5d" emissive="#ff4444" emissiveIntensity={1.4} />
+                  </mesh>
+                  <Line points={[[offset, height * 0.45, 0.48], [offset, height * 0.22, 0.48]]} color="#ff5d5d" lineWidth={0.8} transparent opacity={0.4} />
+                </group>
+              ))}
+              <mesh position={[0.42, 0.22, 0.22]}>
+                <boxGeometry args={[0.2, 0.38, 0.2]} />
+                <meshStandardMaterial color="#7bb7e8" emissive="#3f97c2" emissiveIntensity={0.4} />
               </mesh>
-              <FlickerLight position={[0, height * 0.4, 0.3]} color="#ff5d5d" intensity={0.8} />
+              <mesh position={[0.42, 0.44, 0.22]}>
+                <sphereGeometry args={[0.04, 8, 8]} />
+                <meshStandardMaterial color="#ff5d5d" emissive="#ff4444" emissiveIntensity={1.6} />
+              </mesh>
+              <Line points={[[0.42, 0.36, 0.22], [0.2, 0.2, 0.42]]} color="#5c6870" lineWidth={1.2} />
+              <FlickerLight position={[0, height * 0.4, 0.3]} color="#ff5d5d" intensity={0.9} />
             </>
           )}
 
           {visual.kind === 'heatstroke-cluster' && (
             <>
               <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                <circleGeometry args={[0.45, 24]} />
-                <meshStandardMaterial color="#f2c46a" transparent opacity={0.18} />
+                <circleGeometry args={[0.5, 24]} />
+                <meshStandardMaterial color="#f2c46a" transparent opacity={0.22} />
               </mesh>
-              <mesh position={[0, 0.42, -0.18]} rotation={[0, 0, Math.PI / 2]}>
-                <coneGeometry args={[0.42, 0.7, 3]} />
-                <meshStandardMaterial color="#8fbf83" transparent opacity={0.65} side={THREE.DoubleSide} />
+              <mesh position={[0, 0.46, -0.2]} rotation={[0, 0, Math.PI / 2]}>
+                <coneGeometry args={[0.45, 0.72, 3]} />
+                <meshStandardMaterial color="#8fbf83" transparent opacity={0.72} side={THREE.DoubleSide} />
               </mesh>
+              {[-0.42, 0.42].map((offset) => (
+                <mesh key={offset} position={[offset, 0.22, -0.2]}>
+                  <cylinderGeometry args={[0.02, 0.025, 0.42, 6]} />
+                  <meshStandardMaterial color="#6b6259" />
+                </mesh>
+              ))}
               <Crowd position={[0, 0, 0.1]} count={5} alarm />
               {[-0.22, 0, 0.22].map((offset) => (
                 <group key={offset} position={[offset, 0, 0.1]}>
                   <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]}>
-                    <ringGeometry args={[0.08, 0.12, 16]} />
-                    <meshBasicMaterial color="#f2a65a" transparent opacity={0.9} side={THREE.DoubleSide} />
+                    <ringGeometry args={[0.09, 0.13, 16]} />
+                    <meshBasicMaterial color="#f2a65a" transparent opacity={0.95} side={THREE.DoubleSide} />
                   </mesh>
-                  <Line points={[[offset - 0.04, 0.1, 0.02], [offset + 0.04, 0.1, 0.02]]} color="#eaf2f4" lineWidth={1.6} />
-                  <Line points={[[offset, 0.06, 0.02], [offset, 0.14, 0.02]]} color="#eaf2f4" lineWidth={1.6} />
+                  <Line points={[[offset - 0.045, 0.1, 0.02], [offset + 0.045, 0.1, 0.02]]} color="#eaf2f4" lineWidth={1.6} />
+                  <Line points={[[offset, 0.055, 0.02], [offset, 0.145, 0.02]]} color="#eaf2f4" lineWidth={1.6} />
                 </group>
               ))}
-              <Crowd position={[0.7, 0, 0.45]} count={2} />
+              <mesh position={[-0.5, 0.1, 0.35]}>
+                <boxGeometry args={[0.14, 0.18, 0.12]} />
+                <meshStandardMaterial color="#7bb7e8" />
+              </mesh>
+              <Line points={[[-0.44, 0.18, 0.42], [-0.44, 0.28, 0.42]]} color="#eaf2f4" lineWidth={1.4} />
+              <Crowd position={[0.72, 0, 0.48]} count={2} />
+              <pointLight position={[0, 1.2, 0]} color="#ffd08a" intensity={0.7} distance={3} />
             </>
           )}
 
           {visual.kind === 'market-contamination' && (
             <>
               <mesh position={[0, 0.08, 0.15]} rotation={[-Math.PI / 2, 0, 0]}>
-                <circleGeometry args={[0.42, 24]} />
-                <meshStandardMaterial color="#6f8a6a" transparent opacity={0.6} />
+                <circleGeometry args={[0.46, 24]} />
+                <meshStandardMaterial color="#6f8a6a" transparent opacity={0.65} />
               </mesh>
               <mesh position={[0, 0.2, 0.1]}>
-                <boxGeometry args={[0.5, 0.32, 0.35]} />
+                <boxGeometry args={[0.52, 0.34, 0.36]} />
                 <meshStandardMaterial color="#9fb6bd" />
               </mesh>
-              <Line points={[[-0.18, 0.12, 0.3], [0.18, 0.36, 0.3]]} color="#f07878" lineWidth={2.4} />
-              <Line points={[[0.18, 0.12, 0.3], [-0.18, 0.36, 0.3]]} color="#f07878" lineWidth={2.4} />
-              <mesh position={[0, 0.7, 0.1]}>
-                <coneGeometry args={[0.12, 0.24, 3]} />
-                <meshStandardMaterial color="#e8c46a" emissive="#f2a65a" emissiveIntensity={0.4} />
+              <mesh position={[0, 0.42, 0.1]}>
+                <boxGeometry args={[0.56, 0.04, 0.4]} />
+                <meshStandardMaterial color="#e8c46a" />
               </mesh>
-              <Crowd position={[0.65, 0, 0.5]} count={5} alarm />
+              <Line points={[[-0.2, 0.12, 0.32], [0.2, 0.36, 0.32]]} color="#f07878" lineWidth={2.6} />
+              <Line points={[[0.2, 0.12, 0.32], [-0.2, 0.36, 0.32]]} color="#f07878" lineWidth={2.6} />
+              <mesh position={[0, 0.5, 0.32]}>
+                <planeGeometry args={[0.3, 0.08]} />
+                <meshBasicMaterial color="#101a23" />
+              </mesh>
+              <mesh position={[0, 0.78, 0.1]}>
+                <coneGeometry args={[0.13, 0.26, 3]} />
+                <meshStandardMaterial color="#e8c46a" emissive="#f2a65a" emissiveIntensity={0.5} />
+              </mesh>
+              <Crowd position={[0.72, 0, 0.52]} count={6} alarm />
+              <group position={[-0.7, 0, 0.4]}>
+                <mesh position={[0, 0.17, 0]}>
+                  <cylinderGeometry args={[0.035, 0.045, 0.24, 6]} />
+                  <meshStandardMaterial color="#8fd3b8" />
+                </mesh>
+                <mesh position={[0, 0.32, 0]}>
+                  <sphereGeometry args={[0.045, 6, 6]} />
+                  <meshStandardMaterial color="#d8b391" />
+                </mesh>
+              </group>
+              <Barrier position={[0, 0, 0.6]} />
             </>
           )}
 
           {visual.kind === 'school-flu' && (
             <>
               <mesh position={[0, height * 0.5, 0.43]}>
-                <planeGeometry args={[0.7, height]} />
-                <meshBasicMaterial color="#20282e" transparent opacity={0.45} depthTest={false} />
+                <planeGeometry args={[0.72, height]} />
+                <meshBasicMaterial color="#18232a" transparent opacity={0.55} depthTest={false} />
               </mesh>
-              {[-0.22, 0, 0.22].map((offset) => (
-                <group key={offset} position={[offset, height * 0.62, 0.45]}>
+              <mesh position={[0, height * 0.82, 0.46]}>
+                <planeGeometry args={[0.44, 0.12]} />
+                <meshBasicMaterial color="#3a2a12" transparent opacity={0.9} depthTest={false} />
+              </mesh>
+              {[-0.24, 0, 0.24].map((offset) => (
+                <group key={offset} position={[offset, height * 0.62, 0.46]}>
                   <mesh>
-                    <planeGeometry args={[0.12, 0.16]} />
-                    <meshBasicMaterial color="#20282e" />
+                    <planeGeometry args={[0.13, 0.17]} />
+                    <meshBasicMaterial color="#141d26" depthTest={false} />
                   </mesh>
-                  <Line points={[[-0.05, 0, 0.01], [0.05, 0, 0.01]]} color="#8fd3b8" lineWidth={1.4} />
-                  <Line points={[[0, -0.05, 0.01], [0, 0.05, 0.01]]} color="#8fd3b8" lineWidth={1.4} />
+                  <Line points={[[-0.05, 0, 0.01], [0.05, 0, 0.01]]} color="#8fd3b8" lineWidth={1.5} />
+                  <Line points={[[0, -0.05, 0.01], [0, 0.05, 0.01]]} color="#8fd3b8" lineWidth={1.5} />
+                  <mesh position={[0, -0.12, 0.01]}>
+                    <planeGeometry args={[0.12, 0.02]} />
+                    <meshBasicMaterial color="#4a565e" depthTest={false} />
+                  </mesh>
                 </group>
               ))}
-              <Crowd position={[0.7, 0, 0.5]} count={4} />
-              <Crowd position={[-0.7, 0, 0.4]} count={2} />
+              <group position={[0.72, 0, 0.5]}>
+                <mesh position={[0, 0.17, 0]}>
+                  <cylinderGeometry args={[0.035, 0.045, 0.24, 6]} />
+                  <meshStandardMaterial color="#8fd3b8" />
+                </mesh>
+                <mesh position={[0, 0.32, 0]}>
+                  <sphereGeometry args={[0.045, 6, 6]} />
+                  <meshStandardMaterial color="#d8b391" />
+                </mesh>
+              </group>
+              <Crowd position={[-0.72, 0, 0.42]} count={3} />
+              <mesh position={[0, 0.03, 0.5]} rotation={[-Math.PI / 2, 0, 0]}>
+                <circleGeometry args={[0.32, 20]} />
+                <meshStandardMaterial color="#8d98a1" transparent opacity={0.25} />
+              </mesh>
             </>
           )}
 
@@ -1603,11 +2299,20 @@ export const IncidentVisuals3D = (props: Props) => (
               <Debris position={[0, 0, 0.2]} count={5} spread={0.3} />
             </>
           )}
-          {INCIDENT_PRESETS[visual.kind] && (
+          {BESPOKE_INCIDENT_KINDS.has(visual.kind) && (
+            <BespokeEffects3D
+              kind={visual.kind}
+              height={height}
+              smokeEnabled={props.smokeEnabled}
+            />
+          )}
+          {!BESPOKE_INCIDENT_KINDS.has(visual.kind) && INCIDENT_PRESETS[visual.kind] && (
             <PresetEffects3D
               recipe={INCIDENT_PRESETS[visual.kind]!}
               height={height}
               smokeEnabled={props.smokeEnabled}
+              tile={visual.tile}
+              intensity={visual.intensity}
             />
           )}
           </group>
