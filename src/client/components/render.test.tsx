@@ -234,6 +234,40 @@ describe('client component rendering', () => {
     expect(verdict).toContain('Community response');
   });
 
+  it('renders working mute, volume-down and volume-up controls', () => {
+    const view = makeView();
+    const audible = renderToStaticMarkup(
+      <TopBar
+        view={view}
+        onPanel={() => undefined}
+        muted={false}
+        volume={0.7}
+        onToggleMute={() => undefined}
+        onIncreaseVolume={() => undefined}
+        onDecreaseVolume={() => undefined}
+      />,
+    );
+    expect(audible).toContain('aria-label="Mute sounds"');
+    expect(audible).toContain('aria-label="Decrease volume"');
+    expect(audible).toContain('aria-label="Increase volume"');
+    expect(audible).toContain('70%');
+
+    const muted = renderToStaticMarkup(
+      <TopBar
+        view={view}
+        onPanel={() => undefined}
+        muted
+        volume={0}
+        onToggleMute={() => undefined}
+        onIncreaseVolume={() => undefined}
+        onDecreaseVolume={() => undefined}
+      />,
+    );
+    expect(muted).toContain('aria-label="Unmute sounds"');
+    expect(muted).toContain('>Off<');
+    expect(muted).toContain('disabled=""');
+  });
+
   it('renders the unified operations HUD', () => {
     const view = makeView();
     const top = renderToStaticMarkup(

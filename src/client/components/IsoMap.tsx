@@ -56,9 +56,11 @@ import {
   VegetationDetails,
 } from './CityDetails';
 import { IncidentVisuals2D } from './IncidentVisuals2D';
+import type { ResponseScene } from '../../shared/world/response';
 
 export type IsoMapProps = {
   readonly incidents: readonly ViewIncident[];
+  readonly responseScenes?: readonly ResponseScene[];
   readonly selectedId: string | null;
   readonly onSelect: (incidentId: string) => void;
   readonly weather: string;
@@ -502,7 +504,7 @@ export const IsoMap = (props: IsoMapProps) => {
     conditions = {}, focusedDistrict = null, roadStates = {}, vehicles = [],
     selectedVehicleId = null, onSelectVehicle, selectedBuildingId = null, onSelectBuilding,
     selectedRoadKey = null, onSelectRoad, onCameraReady, onToggleViewMode, viewMode = '2d', onReset,
-    environment, civilianState = {}, quality = 'medium', cycleId = 'live',
+    environment, civilianState = {}, quality = 'medium', cycleId = 'live', responseScenes = [],
   } = props;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1238,6 +1240,7 @@ export const IsoMap = (props: IsoMapProps) => {
             nowMs={nowMs}
             windDirection={windDirection}
             night={night}
+            responseScenes={responseScenes}
           />
 
           {/* incidents */}

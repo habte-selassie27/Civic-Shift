@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AMBIENT_SETTINGS,
+  AMBIENT_LAYERS,
   SOUND_MOTIFS,
   VOLUME_STEPS,
-  ambientKindFor,
+  ambientMixFor,
   nextVolume,
+  type AmbientLayer,
+  type AmbientState,
   type Sound,
 } from '../shared/audio';
 
 export type { Sound } from '../shared/audio';
 
-type AmbientNodes = {
-  readonly source: AudioBufferSourceNode;
-  readonly gain: GainNode;
+type LayerNodes = {
+  readonly source: AudioBufferSourceNode | OscillatorNode;
   readonly filter: BiquadFilterNode;
+  readonly gain: GainNode;
+  readonly modulators: readonly OscillatorNode[];
 };
+
+const DEFAULT_VOLUME = 0.7;
 
 /** Deterministic noise buffer so ambient beds are reproducible, not Math.random. */
 const noiseBuffer = (ctx: AudioContext): AudioBuffer => {
@@ -31,21 +36,81 @@ const noiseBuffer = (ctx: AudioContext): AudioBuffer => {
   return buffer;
 };
 
-/** Synthesized cues + an optional ambient bed. No assets, no autoplay. */
+/** Build one independent city voice. Sirens use a swept oscillator; everything
+ * else is filtered deterministic noise. Radio gets a slow amplitude flutter. */
+const createLayer = (
+  ctx: AudioContext,
+  layer: AmbientLayer,
+  buffer: AudioBuffer,
+): LayerNodes => {
+  const settings = AMBIENT_LAYERS[layer];
+  const modulators: OscillatorNode[] = [];
+
+  let source: AudioBufferSourceNode | OscillatorNode;
+  let modulatorTarget: AudioParam | null = null;
+  if (settings.source === 'siren') {
+    const oscillator = ctx.createOscillator();
+    oscillator.type = 'sawtooth';
+    oscillator.frequency.value = 640;
+    source = oscillator;
+    modulatorTarget = oscillator.frequency;
+  } else {
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+    source = noise;
+  }
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = settings.filter;
+  filter.frequency.value = settings.cutoff;
+  if (settings.q !== undefined) filter.Q.value = settings.q;
+
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+
+  if (layer === 'radio' && !modulatorTarget) modulatorTarget = gain.gain;
+  if (modulatorTarget) {
+    const lfo = ctx.createOscillator();
+    lfo.type = layer === 'radio' ? 'square' : 'sine';
+    lfo.frequency.value = layer === 'radio' ? 7.3 : 0.75;
+    const depth = ctx.createGain();
+    depth.gain.value = layer === 'radio' ? 0.3 : 130;
+    lfo.connect(depth);
+    depth.connect(modulatorTarget);
+    modulators.push(lfo);
+  }
+
+  source.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  source.start();
+  for (const modulator of modulators) modulator.start();
+  return { source, filter, gain, modulators };
+};
+
+/** Synthesized cues + a layered city ambience. No assets, no autoplay. */
 export const useAudio = () => {
   const [volume, setVolume] = useState(() => {
     try {
       const stored = window.sessionStorage.getItem('civic-shift:volume');
-      const parsed = stored === null ? 0.45 : Number(stored);
-      return VOLUME_STEPS.includes(parsed as (typeof VOLUME_STEPS)[number]) ? parsed : 0.45;
+      const parsed = stored === null ? DEFAULT_VOLUME : Number(stored);
+      return VOLUME_STEPS.includes(parsed as (typeof VOLUME_STEPS)[number]) ? parsed : DEFAULT_VOLUME;
     } catch {
-      return 0.45;
+      return DEFAULT_VOLUME;
     }
   });
   const [ambientTick, setAmbientTick] = useState(0);
+  const lastAudibleRef = useRef(DEFAULT_VOLUME);
   const contextRef = useRef<AudioContext | null>(null);
-  const ambientRef = useRef<AmbientNodes | null>(null);
-  const desiredRef = useRef({ weather: 'clear', night: false, waterLevel: 16 });
+  const noiseRef = useRef<AudioBuffer | null>(null);
+  const layersRef = useRef<Map<AmbientLayer, LayerNodes> | null>(null);
+  const desiredRef = useRef<AmbientState>({
+    weather: 'clear',
+    night: false,
+    waterLevel: 16,
+    activity: 0,
+  });
 
   useEffect(() => {
     try {
@@ -55,34 +120,33 @@ export const useAudio = () => {
     }
   }, [volume]);
 
-  const applyAmbient = useCallback((ctx: AudioContext) => {
-    let nodes = ambientRef.current;
-    if (!nodes) {
-      const source = ctx.createBufferSource();
-      source.buffer = noiseBuffer(ctx);
-      source.loop = true;
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      source.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      source.start();
-      nodes = { source, gain, filter };
-      ambientRef.current = nodes;
-    }
-    const { weather, night, waterLevel } = desiredRef.current;
-    const kind = ambientKindFor(weather, night, waterLevel);
-    const settings = AMBIENT_SETTINGS[kind];
-    const hidden = typeof document !== 'undefined' && document.hidden;
-    const target = volume === 0 || hidden ? 0 : settings.gain * volume;
-    nodes.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.5);
-    nodes.filter.frequency.setTargetAtTime(settings.cutoff, ctx.currentTime, 0.6);
+  // Remember the last audible level so mute can restore exactly what was lost.
+  useEffect(() => {
+    if (volume > 0) lastAudibleRef.current = volume;
   }, [volume]);
 
-  const ensureContext = useCallback((): AudioContext | null => {
-    if (volume === 0) return null;
+  const applyAmbient = useCallback((ctx: AudioContext) => {
+    if (!noiseRef.current) noiseRef.current = noiseBuffer(ctx);
+    let layers = layersRef.current;
+    if (!layers) {
+      layers = new Map<AmbientLayer, LayerNodes>();
+      for (const layer of Object.keys(AMBIENT_LAYERS) as AmbientLayer[]) {
+        layers.set(layer, createLayer(ctx, layer, noiseRef.current));
+      }
+      layersRef.current = layers;
+    }
+    const mix = ambientMixFor(desiredRef.current);
+    const hidden = typeof document !== 'undefined' && document.hidden;
+    for (const layer of Object.keys(AMBIENT_LAYERS) as AmbientLayer[]) {
+      const nodes = layers.get(layer);
+      if (!nodes) continue;
+      const target = volume === 0 || hidden ? 0 : AMBIENT_LAYERS[layer].gain * mix[layer] * volume;
+      nodes.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.4);
+    }
+  }, [volume]);
+
+  const ensureContext = useCallback((force = false): AudioContext | null => {
+    if (volume === 0 && !force) return null;
     try {
       const AudioCtor =
         window.AudioContext ??
@@ -136,9 +200,14 @@ export const useAudio = () => {
     [ensureContext, volume],
   );
 
-  /** Feed the derived world state into the ambient bed. */
-  const setAmbient = useCallback((input: { weather: string; night: boolean; waterLevel: number }) => {
-    desiredRef.current = input;
+  /** Feed the derived world state into the city mix. */
+  const setAmbient = useCallback((input: {
+    weather: string;
+    night: boolean;
+    waterLevel: number;
+    activity?: number;
+  }) => {
+    desiredRef.current = { ...desiredRef.current, ...input };
     setAmbientTick((tick) => tick + 1);
   }, []);
 
@@ -149,7 +218,7 @@ export const useAudio = () => {
 
   // Browsers only allow audio after a user gesture. Arm the context on the
   // player's first click/key press anywhere in the post, not just the mute
-  // button, so the ambient bed starts as soon as interaction is allowed.
+  // button, so the city ambience starts as soon as interaction is allowed.
   useEffect(() => {
     const arm = () => { ensureContext(); };
     const options = { once: true, capture: true } as const;
@@ -174,29 +243,71 @@ export const useAudio = () => {
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const { weather, night, waterLevel } = desiredRef.current;
-      if (ambientKindFor(weather, night, waterLevel) === 'birds' && !document.hidden) play('bird');
+      if (ambientMixFor(desiredRef.current).birds > 0 && !document.hidden) play('bird');
     }, 14_000);
     return () => window.clearInterval(timer);
   }, [play, ambientTick]);
 
   useEffect(() => () => {
-    const nodes = ambientRef.current;
-    if (nodes) {
-      try { nodes.source.stop(); } catch { /* already stopped */ }
-      ambientRef.current = null;
+    const layers = layersRef.current;
+    if (layers) {
+      for (const nodes of layers.values()) {
+        try { nodes.source.stop(); } catch { /* already stopped */ }
+        for (const modulator of nodes.modulators) {
+          try { modulator.stop(); } catch { /* already stopped */ }
+        }
+      }
+      layersRef.current = null;
     }
     const ctx = contextRef.current;
     if (ctx) void ctx.close().catch(() => undefined);
   }, []);
 
+  const toggleMute = useCallback(() => {
+    if (volume === 0) {
+      const next = lastAudibleRef.current > 0 ? lastAudibleRef.current : DEFAULT_VOLUME;
+      ensureContext(true);
+      setVolume(next);
+    } else {
+      lastAudibleRef.current = volume;
+      setVolume(0);
+    }
+  }, [volume, ensureContext]);
+
+  const increaseVolume = useCallback(() => {
+    const found = VOLUME_STEPS.findIndex((step) => step === volume);
+    const next = VOLUME_STEPS[Math.min((found === -1 ? 0 : found) + 1, VOLUME_STEPS.length - 1)]!;
+    if (next === volume) return;
+    lastAudibleRef.current = next;
+    ensureContext(true);
+    setVolume(next);
+  }, [volume, ensureContext]);
+
+  const decreaseVolume = useCallback(() => {
+    const found = VOLUME_STEPS.findIndex((step) => step === volume);
+    const next = VOLUME_STEPS[Math.max((found === -1 ? 0 : found) - 1, 0)]!;
+    if (next === volume) return;
+    if (next > 0) lastAudibleRef.current = next;
+    ensureContext(true);
+    setVolume(next);
+  }, [volume, ensureContext]);
+
+  const cycleVolume = useCallback(() => {
+    const next = nextVolume(volume);
+    if (next > 0) {
+      lastAudibleRef.current = next;
+      ensureContext(true);
+    }
+    setVolume(next);
+  }, [volume, ensureContext]);
+
   return {
     volume,
     muted: volume === 0,
-    cycleVolume: () => {
-      ensureContext();
-      setVolume((current) => nextVolume(current));
-    },
+    toggleMute,
+    increaseVolume,
+    decreaseVolume,
+    cycleVolume,
     play,
     setAmbient,
   };

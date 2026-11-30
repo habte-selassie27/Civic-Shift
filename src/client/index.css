@@ -587,6 +587,10 @@ h3 { font-size: 15px; }
 .hud-stat { color: var(--text-muted); }
 .hud-stat b { color: var(--text); font-variant-numeric: tabular-nums; }
 .hud-top__actions { display: flex; gap: var(--space-1); flex-wrap: wrap; }
+.hud-audio { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-raised); }
+.hud-audio .btn { padding: 3px 7px; min-width: 26px; line-height: 1.2; }
+.hud-audio .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.hud-stat--volume { min-width: 34px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .game-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr) 210px; gap: var(--space-3); align-items: stretch; }
 .game-layout.is-wide { grid-template-columns: minmax(0, 1fr); }

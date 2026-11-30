@@ -14,6 +14,7 @@ import { City3D, supportsWebGL } from './components/City3D';
 import { CityErrorBoundary } from './components/CityErrorBoundary';
 import { buildIncidentDemo } from './incidentDemo';
 import { INCIDENT_VISUAL_SPECS } from '../shared/world/incidentVisuals';
+import { demoResponseSceneFor, responseSceneFor, type ResponseScene } from '../shared/world/response';
 import { ReportView } from './components/ReportView';
 import { HelpView, HistoryView, StandingsView } from './components/InfoViews';
 import { FirstRunTutorial, shouldShowTutorial } from './components/Tutorial';
@@ -24,14 +25,18 @@ export const App = () => {
   const { view, loading, busy, notice, load, operate, vote, setNotice } = useGame();
   const audio = useAudio();
   // Ambient sound follows the same derived world state as the renderer.
+  const incidentPressure = view
+    ? Math.min(1, view.incidents.filter((incident) => incident.committed < incident.demand).length / 6)
+    : 0;
   useEffect(() => {
     if (!view) return;
     audio.setAmbient({
       weather: view.environment.weather,
       night: view.environment.timeOfDay === 'night',
       waterLevel: view.environment.waterLevel,
+      activity: incidentPressure,
     });
-  }, [view?.environment.weather, view?.environment.timeOfDay, view?.environment.waterLevel, audio.setAmbient]);
+  }, [view?.environment.weather, view?.environment.timeOfDay, view?.environment.waterLevel, incidentPressure, audio.setAmbient]);
   const quality = useQuality();
   const [perf, setPerf] = useState<PerfSample | null>(null);
   const [showPerf, setShowPerf] = useState(false);
@@ -39,6 +44,8 @@ export const App = () => {
   const [focusMode, setFocusMode] = useState(false);
   const [viewOptionsOpen, setViewOptionsOpen] = useState(false);
   const [previewIncident, setPreviewIncident] = useState<number | null>(null);
+  const [responseDemoOn, setResponseDemoOn] = useState(false);
+  const [responseTick, setResponseTick] = useState(() => Date.now());
   const [cameraLocked, setCameraLocked] = useState(false);
   const [missionId, setMissionId] = useState<string | null>(null);
   const [incidentId, setIncidentId] = useState<string | null>(null);
@@ -60,6 +67,12 @@ export const App = () => {
   // Hooks must run in the same order on every render, including the initial
   // loading render where `view` is still null.
   const demo = useMemo(() => (view ? buildIncidentDemo(view, previewIncident) : null), [view, previewIncident]);
+
+  useEffect(() => {
+    if (!previewIncident && !responseDemoOn) return;
+    const timer = window.setInterval(() => setResponseTick(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [previewIncident, responseDemoOn]);
 
   useEffect(() => {
     if (!view || initialized.current) return;
@@ -151,6 +164,16 @@ export const App = () => {
   // Incident previews replace the world state feeding whichever renderer is
   // active. Nothing is sent to the server, so the shared city is untouched.
   const displayIncidents = demo ? [demo.incident] : view.incidents;
+  const responseScenes: ResponseScene[] = demo
+    ? [demoResponseSceneFor(demo.incident.id, responseTick, demo.incident.tile)]
+    : responseDemoOn
+      ? [demoResponseSceneFor('riverside-flood', responseTick, { x: 1, y: 3 })]
+      : displayIncidents.map((incident) => responseSceneFor(
+        incident.id,
+        view.missions.find((item) => item.incidentId === incident.id),
+        responseTick,
+        incident.tile,
+      ));
   const displayEnvironment = demo?.environment ?? view.environment;
   const displayRoadStates = demo?.roadStates ?? view.roadStates;
   const displayWeather = demo?.weather ?? view.scenario.weather;
@@ -197,6 +220,7 @@ export const App = () => {
   const isoMap = (
     <IsoMap
       incidents={displayIncidents}
+      responseScenes={responseScenes}
       selectedId={demo ? demo.incident.id : incidentId}
       onSelect={(id) => {
         setIncidentId(id);
@@ -233,7 +257,10 @@ export const App = () => {
         view={view}
         onPanel={setPanel}
         muted={audio.muted}
-        onToggleMute={audio.cycleVolume}
+        volume={audio.volume}
+        onToggleMute={audio.toggleMute}
+        onIncreaseVolume={audio.increaseVolume}
+        onDecreaseVolume={audio.decreaseVolume}
         compact={focusMode}
       />
 
@@ -261,6 +288,7 @@ export const App = () => {
             <CityErrorBoundary fallback={isoMap} onError={() => setViewMode('2d')}>
               <City3D
                 incidents={displayIncidents}
+                responseScenes={responseScenes}
                 missions={demo ? [] : view.missions}
                 units={demo ? [] : [...view.units, ...(view.vehicles ?? []).filter((v) => v.phase !== 'none').map((v) => vehicleToCityUnit(v))]}
                 selectedIncidentId={demo ? demo.incident.id : incidentId}
@@ -338,10 +366,17 @@ export const App = () => {
                   value={previewIncident ?? ''}
                   onChange={(event) => {
                     const value = event.target.value;
-                    setPreviewIncident(value === '' ? null : Number(value));
+                    if (value === 'response') {
+      setResponseDemoOn(true);
+      setPreviewIncident(null);
+    } else {
+      setResponseDemoOn(false);
+      setPreviewIncident(value === '' ? null : Number(value));
+    }
                   }}
                 >
                   <option value="">Preview incident</option>
+                  <option value="response">Watch response (#1)</option>
                   {INCIDENT_VISUAL_SPECS.map((spec) => (
                     <option key={spec.number} value={spec.number}>
                       {spec.number}. {spec.title}

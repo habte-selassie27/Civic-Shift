@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import {
   context,
   reddit,
+  redis,
   type TaskRequest,
   type TaskResponse,
 } from '@devvit/web/server';
@@ -9,6 +10,8 @@ import type { MenuItemRequest, UiResponse } from '@devvit/web/shared';
 import { installationScope, serverNow, trustedIdentity } from '../context';
 import { redisRepository } from '../redis-repository';
 import { resolveDailyCycle } from '../service';
+import { keyBuilder } from '../../shared/repository';
+import { createDailyTown } from '../../shared/engine';
 
 export const internal = new Hono();
 
@@ -73,6 +76,42 @@ internal.post('/menu/qa-resolve', async (c) => {
     console.error('[civic] QA resolution crashed', error);
     return c.json<UiResponse>({
       showToast: { text: 'QA resolution failed. Check server logs.', appearance: 'neutral' },
+    });
+  }
+});
+
+/**
+ * Moderator-only QA reset: wipes today's shared town so the next load creates
+ * a fresh daily challenge. Never exposed to ordinary players.
+ */
+internal.post('/menu/qa-reset', async (c) => {
+  await c.req.json<MenuItemRequest>().catch(() => undefined);
+  try {
+    const scope = installationScope();
+    const keys = keyBuilder(scope);
+    await Promise.all([
+      redis.del(keys.town),
+      redis.del(keys.players),
+      redis.del(keys.leaderboard),
+      redis.del(keys.version),
+      redis.del(keys.presence),
+    ]);
+    // Prime a fresh town so the next read cannot race with another reset.
+    await redisRepository.commit(scope, 0, {
+      town: createDailyTown(scope, serverNow()).town,
+      players: {},
+      leaderboard: {},
+    });
+    return c.json<UiResponse>({
+      showToast: {
+        text: 'QA: today’s game reset. Reload the post for a fresh 10-incident shift.',
+        appearance: 'success',
+      },
+    });
+  } catch (error) {
+    console.error('[civic] QA reset crashed', error);
+    return c.json<UiResponse>({
+      showToast: { text: 'QA reset failed. Check server logs.', appearance: 'neutral' },
     });
   }
 });

@@ -31,6 +31,7 @@ import type { EngineError } from '../shared/engine';
 import type { GameRepository } from '../shared/repository';
 import { FALLBACK_SCENARIO_ID, SCENARIO_BY_ID } from '../shared/scenarios';
 import { getScenario } from '../shared/engine';
+import { CHALLENGE_VERSION, dailyChallengeFor, scenarioForChallenge } from '../shared/daily';
 import { createFleet } from '../shared/world/vehicles';
 import { settleVehicles } from '../shared/world/dispatch';
 import { CITY_GRAPH } from '../shared/world/road-graph';
@@ -75,6 +76,26 @@ const ensureState = async (
     if (!snapshot) {
       const created = freshSnapshot(ctx.scope, ctx.now);
       if (await repository.commit(ctx.scope, version, created)) continue;
+      return { ok: false, error: 'STATE_CONFLICT' };
+    }
+    // Migration: towns saved before the daily ten-incident challenge still use
+    // the old scenario incident set. Convert them to today's generated challenge.
+    if (!snapshot.town.challenge && snapshot.town.cycle.status === 'open') {
+      const challenge = dailyChallengeFor(snapshot.town.cycle.id, CHALLENGE_VERSION);
+      const seedScenario = SCENARIO_BY_ID.get(snapshot.town.cycle.scenarioId);
+      const scenario = scenarioForChallenge(challenge, seedScenario);
+      const migrated = structuredClone(snapshot);
+      migrated.town.challenge = challenge;
+      migrated.town.cycle.scenarioVersion = challenge.version;
+      migrated.town.resources = { ...scenario.resources };
+      migrated.town.missions = createMissions(scenario);
+      migrated.town.contributions = [];
+      migrated.town.actionKeys = [];
+      migrated.town.extraIncidents = [];
+      migrated.town.evolutionLevel = 0;
+      migrated.town.evolutionLog = [];
+      migrated.town.updatedAt = ctx.now.toISOString();
+      if (await repository.commit(ctx.scope, version, migrated)) continue;
       return { ok: false, error: 'STATE_CONFLICT' };
     }
     // Migration: towns created before the operations update have no missions.

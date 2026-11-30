@@ -13,6 +13,7 @@ import { DISTRICT_LABELS, TILE_HEIGHT, TILE_WIDTH } from '../../shared/constants
 import { hashString } from '../../shared/daily';
 import { tilePolygon, tileToScreen } from '../../shared/iso';
 import type { ViewIncident } from '../../shared/api';
+import type { ResponseScene } from '../../shared/world/response';
 import {
   BESPOKE_INCIDENT_KINDS,
   INCIDENT_PRESETS,
@@ -43,6 +44,7 @@ type Props = {
   readonly nowMs: number;
   readonly windDirection: 1 | -1;
   readonly night: boolean;
+  readonly responseScenes?: readonly ResponseScene[];
 };
 
 const blob = (x: number, y: number, rx: number, ry: number, seed: number): string => {
@@ -1160,6 +1162,79 @@ const HazardRing = ({ x, y }: { readonly x: number; readonly y: number }) => (
   <ellipse cx={x} cy={y + 3} rx="17" ry="9" fill="none" stroke="#f07878" strokeWidth={1.2} strokeDasharray="5 3" className="fire-glow" />
 );
 
+/** Authoritative response choreography, projected into the SVG city. */
+const ResponseVisuals2D = ({ scenes }: { readonly scenes: readonly ResponseScene[] }) => (
+  <g className="response-visuals" style={{ pointerEvents: 'none' }}>
+    {scenes.map((scene) => {
+      if (scene.phase === 'idle') return null;
+      const screen = tileToScreen(scene.tile.x, scene.tile.y);
+      const startX = screen.x - 64;
+      const startY = screen.y + 34;
+      const stageX = screen.x - 14;
+      const stageY = screen.y + 10;
+      const vx = startX + (stageX - startX) * scene.vehicleProgress;
+      const vy = startY + (stageY - startY) * scene.vehicleProgress;
+      const walking = scene.crewProgress;
+      const crewX = vx + (screen.x - 6 - vx) * walking;
+      const crewY = vy + (screen.y - 4 - vy) * walking;
+      const resolved = scene.phase === 'resolved';
+      const waterOpacity = Math.max(0, 0.5 * (1 - scene.waterProgress));
+      return (
+        <g key={scene.incidentId}>
+          {scene.vehicleProgress > 0 && scene.vehicleProgress < 1 && (
+            <g transform={`translate(${vx} ${vy})`}>
+              <rect x="-9" y="-4.5" width="18" height="9" rx="2" fill="#eaf2f4" stroke="#9aa8b1" strokeWidth="0.6" />
+              <rect x="-1" y="-3" width="2" height="6" fill="#ff5d5d" />
+              <rect x="-3" y="-0.5" width="6" height="1.5" fill="#ff5d5d" />
+              <rect x="-1.5" y="-6" width="3" height="1.5" fill="#f2a65a" className="incident-flash" />
+              {[-5, 5].map((offset) => <circle key={offset} cx={offset} cy="4.5" r="1.7" fill="#20282e" />)}
+            </g>
+          )}
+          {scene.phase === 'staged' && (
+            <g opacity={scene.barrierProgress}>
+              <Cones x={screen.x} y={screen.y + 12} />
+              <rect x={screen.x - 12} y={screen.y + 8} width="24" height="2" fill="#d8cbb0" />
+            </g>
+          )}
+          {scene.crewProgress > 0 && !resolved && (
+            <g>
+              <circle cx={crewX} cy={crewY - 5} r="1.7" fill="#ffd98a" />
+              <line x1={crewX} y1={crewY - 3.5} x2={crewX} y2={crewY + 2} stroke="#eaf2f4" strokeWidth="1.5" />
+              <line x1={crewX - 3} y1={crewY - 1} x2={crewX + 3} y2={crewY - 1} stroke="#eaf2f4" strokeWidth="1" />
+            </g>
+          )}
+          {scene.phase === 'clearing' && (
+            <g opacity={scene.progress}>
+              <Grate x={screen.x} y={screen.y} />
+              <Debris x={screen.x} y={screen.y + 3} count={Math.max(1, Math.round(6 * (1 - scene.progress)))} spread={10} color="#6f5d43" />
+            </g>
+          )}
+          {scene.phase === 'pumping' && (
+            <g opacity={Math.min(1, scene.progress * 2)}>
+              <rect x={screen.x - 18} y={screen.y + 2} width="10" height="7" rx="1" fill="#9fadb8" stroke="#4a565e" strokeWidth="0.5" />
+              <path d={`M ${screen.x - 9} ${screen.y + 4} q 6 3 10 1`} fill="none" stroke="#8fd0ef" strokeWidth="1.5" className="incident-flow" />
+              <Drips x={screen.x + 2} y={screen.y - 6} count={3} spread={6} nowMs={scene.progress * 1000} />
+            </g>
+          )}
+          {scene.phase === 'repairing' && (
+            <rect x={screen.x - 8} y={screen.y + 1} width={16 * scene.repairProgress} height="3" fill="#8d98a1" opacity="0.9" />
+          )}
+          {waterOpacity > 0 && (
+            <ellipse cx={screen.x} cy={screen.y + 3} rx={HW * 0.8} ry={HH * 0.6} fill="#3f97c2" opacity={waterOpacity} className="flood-overlay" />
+          )}
+          {resolved && (
+            <g>
+              <circle cx={screen.x} cy={screen.y - 18} r="8" fill="#69c99a" opacity="0.25" />
+              <path d={`M ${screen.x - 4} ${screen.y - 18} l 3 3 l 5 -6`} fill="none" stroke="#69c99a" strokeWidth="2" />
+              <rect x={screen.x - 10} y={screen.y + 8} width="20" height="2" fill="#d8cbb0" opacity="0.8" />
+            </g>
+          )}
+        </g>
+      );
+    })}
+  </g>
+);
+
 export const IncidentVisuals2D = (props: Props) => (
   <g className="incident-visuals" style={{ pointerEvents: 'none' }}>
     <Defs />
@@ -1874,5 +1949,8 @@ export const IncidentVisuals2D = (props: Props) => (
         </g>
       );
     })}
+    {props.responseScenes && props.responseScenes.length > 0 && (
+      <ResponseVisuals2D scenes={props.responseScenes} />
+    )}
   </g>
 );

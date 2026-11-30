@@ -30,9 +30,11 @@ import { createTrafficRoutes, trafficPosesAt } from '../../shared/world/traffic'
 import { hashString } from '../../shared/daily';
 import { createPedestrianRoutes, pedestrianPosesAt } from '../../shared/world/pedestrians';
 import { IncidentVisuals3D } from './IncidentVisuals3D';
+import type { ResponseScene } from '../../shared/world/response';
 
 type City3DProps = {
   readonly incidents: readonly ViewIncident[];
+  readonly responseScenes?: readonly ResponseScene[];
   readonly missions: readonly Mission[];
   readonly units: readonly CityUnit[];
   readonly selectedIncidentId: string | null;
@@ -1720,6 +1722,7 @@ const DistrictHighlight = ({ districtId }: { readonly districtId: string | null 
 
 const CityWorld = ({
   incidents,
+  responseScenes = [],
   units,
   selectedIncidentId,
   selectedBuilding,
@@ -1951,6 +1954,7 @@ const CityWorld = ({
         incidents={incidents}
         smokeEnabled={settings.smoke}
         floodedRoadKeys={environment?.floodedRoadKeys ?? []}
+        responseScenes={responseScenes}
       />
       {incidents.map((incident) => (
         <IncidentBeacon

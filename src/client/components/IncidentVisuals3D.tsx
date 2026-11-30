@@ -22,6 +22,7 @@ import {
   type IncidentVisualKind,
   type IncidentRecipe,
 } from '../../shared/world/incidentVisuals';
+import type { ResponseScene } from '../../shared/world/response';
 
 const SCALE = 1.15;
 const world = (x: number, y: number): [number, number] => [
@@ -154,6 +155,7 @@ type Props = {
   readonly incidents: readonly ViewIncident[];
   readonly smokeEnabled: boolean;
   readonly floodedRoadKeys: readonly string[];
+  readonly responseScenes?: readonly ResponseScene[];
 };
 
 const Flames = ({ position, scale = 1, count = 4 }: {
@@ -1589,6 +1591,94 @@ const BespokeEffects3D = (p: BespokeProps3D) => {
   }
 };
 
+/** Server-derived response choreography in the 3D world. */
+const ResponseVisuals3D = ({ scenes }: { readonly scenes: readonly ResponseScene[] }) => (
+  <group>
+    {scenes.map((scene) => {
+      if (scene.phase === 'idle') return null;
+      const [wx, wz] = world(scene.tile.x, scene.tile.y);
+      const resolved = scene.phase === 'resolved';
+      const moving = scene.vehicleProgress > 0 && scene.vehicleProgress < 1;
+      const vehicleX = wx - 2 + 2 * scene.vehicleProgress;
+      const vehicleZ = wz + 1.2 - 1.2 * scene.vehicleProgress;
+      return (
+        <group key={scene.incidentId} position={[wx, 0, wz]}>
+          {moving && (
+            <group position={[vehicleX - wx, 0, vehicleZ - wz]}>
+              <mesh position={[0, 0.16, 0]}>
+                <boxGeometry args={[0.42, 0.22, 0.26]} />
+                <meshStandardMaterial color="#eaf2f4" />
+              </mesh>
+              <mesh position={[0, 0.22, 0.14]}>
+                <boxGeometry args={[0.05, 0.12, 0.02]} />
+                <meshStandardMaterial color="#ff5d5d" />
+              </mesh>
+              <mesh position={[0, 0.31, 0]}>
+                <boxGeometry args={[0.08, 0.03, 0.08]} />
+                <meshStandardMaterial color="#f2a65a" emissive="#f2a65a" emissiveIntensity={1.2} />
+              </mesh>
+            </group>
+          )}
+          {scene.phase === 'staged' && (
+            <group>
+              <Cone position={[-0.4, 0, 0.35]} />
+              <Cone position={[0.4, 0, 0.35]} />
+            </group>
+          )}
+          {scene.crewProgress > 0 && !resolved && (
+            <group position={[-0.2 + 0.3 * scene.crewProgress, 0, 0.3]}>
+              <mesh position={[0, 0.17, 0]}>
+                <cylinderGeometry args={[0.035, 0.045, 0.24, 6]} />
+                <meshStandardMaterial color="#ffd98a" />
+              </mesh>
+              <mesh position={[0, 0.32, 0]}>
+                <sphereGeometry args={[0.045, 6, 6]} />
+                <meshStandardMaterial color="#f0c3a0" />
+              </mesh>
+            </group>
+          )}
+          {scene.phase === 'clearing' && (
+            <Debris position={[0, 0, 0.15]} count={Math.max(1, Math.round(6 * (1 - scene.progress)))} spread={0.3} color="#6f5d43" />
+          )}
+          {scene.phase === 'pumping' && (
+            <group>
+              <mesh position={[-0.35, 0.12, 0.2]}>
+                <boxGeometry args={[0.24, 0.2, 0.2]} />
+                <meshStandardMaterial color="#9fadb8" />
+              </mesh>
+              <WaterJet position={[0, 0.1, 0]} height={0.35 + 0.4 * (1 - scene.waterProgress)} />
+            </group>
+          )}
+          {scene.phase === 'repairing' && (
+            <mesh position={[0, 0.09, 0]}>
+              <boxGeometry args={[0.6 * scene.repairProgress, 0.04, 0.4]} />
+              <meshStandardMaterial color="#8d98a1" />
+            </mesh>
+          )}
+          {!resolved && scene.waterProgress < 1 && (
+            <mesh position={[0, 0.08, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <circleGeometry args={[0.45, 20]} />
+              <meshStandardMaterial color="#3f97c2" transparent opacity={0.5 * (1 - scene.waterProgress)} />
+            </mesh>
+          )}
+          {resolved && (
+            <group>
+              <mesh position={[0, 0.08, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+                <ringGeometry args={[0.36, 0.44, 20]} />
+                <meshBasicMaterial color="#69d6a0" transparent opacity={0.8} side={THREE.DoubleSide} />
+              </mesh>
+              <mesh position={[0, 0.6, 0]}>
+                <octahedronGeometry args={[0.12, 0]} />
+                <meshStandardMaterial color="#69d6a0" emissive="#69d6a0" emissiveIntensity={1} />
+              </mesh>
+            </group>
+          )}
+        </group>
+      );
+    })}
+  </group>
+);
+
 export const IncidentVisuals3D = (props: Props) => (
   <>
     {props.incidents.map((incident) => {
@@ -2383,5 +2473,8 @@ export const IncidentVisuals3D = (props: Props) => (
         </group>
       );
     })}
+    {props.responseScenes && props.responseScenes.length > 0 && (
+      <ResponseVisuals3D scenes={props.responseScenes} />
+    )}
   </>
 );

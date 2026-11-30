@@ -40,6 +40,13 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/qa-resolve"
+      },
+      {
+        "label": "[QA] Reset today's game",
+        "description": "Moderator-only test tool: wipe today's shared state and start a fresh 10-incident shift",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/qa-reset"
       }
     ]
   },

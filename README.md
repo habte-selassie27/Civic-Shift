@@ -15,7 +15,7 @@ The dashboard layout has been replaced with a single operations screen:
 - **Progression** — XP, level, role, action points, streak and score are server-owned. Roles grant documented perks (extra AP, deploy/work/repair capacity).
 - **Presence** — 30-second heartbeat with 90-second expiry shows live responders.
 - **Construction & escalation** — missions progress damaged → worksite → restored with kit-consuming repairs and animated 3D worksites; unresolved incidents lose 1 effective unit every 20 minutes (capped at 3).
-- **Audio** — optional synthesized Web Audio cues with mute toggle; no autoplay and no external assets.
+- **Audio** — optional synthesized Web Audio cues plus eight layered city voices (traffic, crowd, sirens, radio, rain, water, wind, birds), with a three-step volume/mute control; no autoplay and no external assets.
 - **Unified HUD** — mission board (left), city (centre), inspector (right), contextual action bar (bottom), status/resources (top). History, standings, report and help live in a secondary drawer.
 
 ## Living city (v3)
@@ -132,7 +132,7 @@ The SVG city has a reusable detail layer system (`src/client/components/CityDeta
 
 Moving entities (buildings, traffic, citizens and authoritative units) are now interleaved in isometric depth order instead of always painting on top of buildings. Visual level of detail follows the actual camera zoom as well as the device tier. Static detail layers are memoized so the animation clock does not rebuild them.
 
-Audio is opt-in and synthesized: event cues plus a quiet ambient bed (traffic, rain, water, wind or birds) selected from the same derived weather/time/river state as the renderer. It never autoplays; the audio context is armed on the player's first click or key press anywhere in the post (not just the mute button), resumes when the tab becomes visible again, and mutes with the existing toggle.
+Audio is opt-in and synthesized: event cues plus eight independent city voices — traffic, crowd murmur, distant sirens, crackling radio, rain, water, wind and birds. Each voice is synthesized from deterministic noise or oscillators and mixed from the same derived weather, time, river and unresolved-incident state as the renderer. Default volume is raised so the city is clearly audible; the mute button cycles mute → medium → loud. It never autoplays; the audio context is armed on the player's first click or key press anywhere in the post (not just the mute button), resumes when the tab becomes visible again, and mutes with the existing toggle.
 
 ## Expanded city world
 

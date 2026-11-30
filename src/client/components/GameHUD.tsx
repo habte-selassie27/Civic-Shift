@@ -48,12 +48,18 @@ export const TopBar = ({
   onPanel,
   muted,
   onToggleMute,
+  volume = 0.7,
+  onIncreaseVolume,
+  onDecreaseVolume,
   compact = false,
 }: {
   readonly view: GameView;
   readonly onPanel: (panel: 'report' | 'history' | 'standings' | 'help' | null) => void;
   readonly muted: boolean;
   readonly onToggleMute: () => void;
+  readonly volume?: number;
+  readonly onIncreaseVolume?: () => void;
+  readonly onDecreaseVolume?: () => void;
   readonly compact?: boolean;
 }) => (
   <header className="hud-top">
@@ -98,9 +104,32 @@ export const TopBar = ({
           ))}
         </span>
       )}
-      <button className="btn btn--small" onClick={onToggleMute} aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}>
-        {muted ? '🔇' : '🔊'}
-      </button>
+      <div className="hud-audio" role="group" aria-label="Sound controls">
+        <button className="btn btn--small" onClick={onToggleMute} aria-label={muted ? 'Unmute sounds' : 'Mute sounds'} title={muted ? 'Unmute city sounds' : 'Mute city sounds'}>
+          {muted ? '🔇' : '🔊'}
+        </button>
+        <button
+          className="btn btn--small"
+          onClick={onDecreaseVolume}
+          aria-label="Decrease volume"
+          title="Decrease volume"
+          disabled={muted || volume <= 0}
+        >
+          −
+        </button>
+        <button
+          className="btn btn--small"
+          onClick={onIncreaseVolume}
+          aria-label="Increase volume"
+          title="Increase volume"
+          disabled={volume >= 1}
+        >
+          +
+        </button>
+        <span className="hud-stat hud-stat--volume" title="City sound volume">
+          {muted ? 'Off' : `${Math.round(volume * 100)}%`}
+        </span>
+      </div>
       {!compact && (
         <>
           <button className="btn btn--small" onClick={() => onPanel('report')}>Report</button>
