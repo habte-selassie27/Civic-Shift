@@ -1,0 +1,626 @@
+[
+  {
+    "file": "incidents/riverside-flood.mp3",
+    "set": "incident",
+    "incident_id": "riverside-flood",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Riverside Lane Flooding, Riverside district. The low road is under water. Floodwater covers Riverside Lane. Roads near the river are closed, traffic is diverting and residents are evacuating. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/bridge-pier-scour.mp3",
+    "set": "incident",
+    "incident_id": "bridge-pier-scour",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Bridge Pier Scour, Riverside district. Fast water is eroding the bridge supports. River flow is scouring the piers of the midtown bridge. Debris accumulates against the supports and the crossing is unsafe. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/storm-drain-blockage.mp3",
+    "set": "incident",
+    "incident_id": "storm-drain-blockage",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Storm Drain Blockage, Downtown district. A blocked grate is flooding the intersection. Leaves and debris have sealed the storm drain at the main intersection. Water is spreading across the junction. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/basement-flooding.mp3",
+    "set": "incident",
+    "incident_id": "basement-flooding",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Basement Flooding, Residential district. Water is pouring into a basement. Water is running down the cellar steps of a residential home and collecting at the entrance. Residents need help to safety. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/reservoir-overflow.mp3",
+    "set": "incident",
+    "incident_id": "reservoir-overflow",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Reservoir Overflow, Water district. Water is spilling over the reservoir wall. The reservoir has overtopped its containment wall. Water is spilling into the plant and threatening nearby equipment. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/transit-tunnel-seepage.mp3",
+    "set": "incident",
+    "incident_id": "transit-tunnel-seepage",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Transit Tunnel Seepage, Transport district. Water is seeping into the station entrance. Water is trickling down the rail station stairwell. Safety barriers are needed before passengers enter the platform. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/flood-barrier-buckle.mp3",
+    "set": "incident",
+    "incident_id": "flood-barrier-buckle",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Flood Barrier Buckle, Riverside district. A flood barrier is bending under water pressure. The riverside flood barrier has buckled. Water is pushing against the weak section and the defence could fail. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/warehouse-fire.mp3",
+    "set": "incident",
+    "incident_id": "warehouse-fire",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Warehouse Fire, Industrial district. The warehouse loading bay is burning. Flames are inside the loading bay, pallets are burning and dark smoke is rising above the roof. Fire crews need an access perimeter. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/apartment-fire.mp3",
+    "set": "incident",
+    "incident_id": "apartment-fire",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Apartment Fire, Residential district. Smoke and flames are coming from upper windows. An apartment block has caught fire on the upper floors. Smoke is spreading and residents are evacuating. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/factory-chimney-fire.mp3",
+    "set": "incident",
+    "incident_id": "factory-chimney-fire",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Factory Chimney Fire, Industrial district. The factory chimney is glowing and throwing sparks. The industrial chimney is burning hot, throwing sparks and heavy smoke over the factory district. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/substation-fire.mp3",
+    "set": "incident",
+    "incident_id": "substation-fire",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Substation Fire, Industrial district. Electrical equipment is burning at the substation. Transformers are burning and throwing blue-white arcs. A safety perimeter is needed before engineers can work. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/market-stall-fire.mp3",
+    "set": "incident",
+    "incident_id": "market-stall-fire",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Market Stall Fire, Downtown district. Market awnings and crates are burning. Fire has taken hold of the market stalls. Smoke is spreading and nearby shoppers are moving away. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/parkland-wildfire.mp3",
+    "set": "incident",
+    "incident_id": "parkland-wildfire",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Parkland Wildfire, Green district. Trees are burning across the green corridor. Fire is moving through the park canopy. Smoke is spreading over the green corridor and a firebreak is needed. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/hospital-wing-fire.mp3",
+    "set": "incident",
+    "incident_id": "hospital-wing-fire",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Hospital Wing Fire, Medical district. Smoke is pouring from the critical-care wing. A wing of the hospital is burning. Patients are being evacuated and emergency access must stay clear. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/ambulance-backlog.mp3",
+    "set": "incident",
+    "incident_id": "ambulance-backlog",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Ambulance Backlog, Medical district. Ambulances are queued outside the emergency entrance. The hospital entrance is congested with waiting ambulances. Medical staff need a clear route for incoming cases. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/clinic-blackout.mp3",
+    "set": "incident",
+    "incident_id": "clinic-blackout",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Clinic Blackout, Medical district. The clinic has lost power. Clinic windows are dark and only emergency lighting remains. Backup power needs to be restored. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/heatstroke-cluster.mp3",
+    "set": "incident",
+    "incident_id": "heatstroke-cluster",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Heatstroke Cluster, Civic district. Citizens need help in the heat. Several people need medical assistance in the plaza. Responders are approaching with shade and water. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/market-food-contamination.mp3",
+    "set": "incident",
+    "incident_id": "market-food-contamination",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Market Food Contamination, Downtown district. A market stall is contaminated and closed. Shoppers are affected near the stall. The stall is closed and medical teams are checking those exposed. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/school-flu-outbreak.mp3",
+    "set": "incident",
+    "incident_id": "school-flu-outbreak",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. School Flu Outbreak, Residential district. Classrooms are empty during the outbreak. The school has reduced activity and medical staff are moving through the building to check students. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/intersection-crash.mp3",
+    "set": "incident",
+    "incident_id": "intersection-crash",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Intersection Crash, Downtown district. A collision is blocking the intersection. Damaged vehicles are scattered across the junction. Responders and barriers are securing the crash site. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/plaza-distress-call.mp3",
+    "set": "incident",
+    "incident_id": "plaza-distress-call",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Plaza Distress Call, Civic district. A person needs help in the plaza. A citizen is asking for help in the plaza. A small concerned crowd has gathered and a responder is approaching. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/bridge-deck-crack.mp3",
+    "set": "incident",
+    "incident_id": "bridge-deck-crack",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Bridge Deck Crack, Riverside district. A fissure has split the bridge deck. A visible crack runs across the bridge road. Barriers and inspection markers are needed while engineers assess it. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/road-collapse.mp3",
+    "set": "incident",
+    "incident_id": "road-collapse",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Road Collapse, Riverside district. A sinkhole has swallowed a road lane. The road surface has collapsed into a visible hole. Broken asphalt and debris block the lane and traffic must divert. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/broken-water-main.mp3",
+    "set": "incident",
+    "incident_id": "broken-water-main",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Broken Water Main, Downtown district. A water main has burst under the asphalt. A geyser of water is erupting from the road and pooling across the intersection. Nearby traffic is affected. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/fallen-streetlight.mp3",
+    "set": "incident",
+    "incident_id": "fallen-streetlight",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Fallen Streetlight, Green district. A streetlight pole is lying across the pavement. A fallen pole and damaged fixture block the pedestrian path beside the road. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/fire-hydrant-burst.mp3",
+    "set": "incident",
+    "incident_id": "fire-hydrant-burst",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Fire Hydrant Burst, Residential district. A hydrant is spraying water across the road. The hydrant has failed and is throwing a jet of water over the pavement, leaving the road wet and slippery. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/sewer-backup.mp3",
+    "set": "incident",
+    "incident_id": "sewer-backup",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Sewer Backup, Riverside district. Dark water is overflowing from a manhole. The sewer has backed up and contaminated water is spreading across the tile. Barriers are needed around the area. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/retaining-wall-failure.mp3",
+    "set": "incident",
+    "incident_id": "retaining-wall-failure",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Retaining Wall Failure, Riverside district. A riverside wall is tilting and shedding debris. The retaining wall beside the road is tilted, exposing ground and dropping debris onto the carriageway. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/substation-failure.mp3",
+    "set": "incident",
+    "incident_id": "substation-failure",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Substation Failure, Energy district. The substation is silent and the district is dim. Transformers are inactive and warning lights are on. Nearby district lighting has dropped. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/downed-power-lines.mp3",
+    "set": "incident",
+    "incident_id": "downed-power-lines",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Downed Power Lines, Energy district. Cables are lying across the street with intermittent sparks. Fallen power lines block the road and spark intermittently. Safety barriers are needed before repair crews can work. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/grid-cascade.mp3",
+    "set": "incident",
+    "incident_id": "grid-cascade",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Grid Cascade, Energy district. Blocks are darkening in sequence. The outage is cascading through the energy district. Streetlights are switching off block by block. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/transformer-explosion.mp3",
+    "set": "incident",
+    "incident_id": "transformer-explosion",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Transformer Explosion, Energy district. A transformer has exploded. The transformer is blackened, smoke is rising and residual sparks remain around the damaged enclosure. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/hospital-generator-failure.mp3",
+    "set": "incident",
+    "incident_id": "hospital-generator-failure",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Hospital Generator Failure, Medical district. Hospital backup lighting is failing. Backup lights flicker and fail across hospital sections while emergency indicators activate. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/avenue-blackout.mp3",
+    "set": "incident",
+    "incident_id": "avenue-blackout",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Avenue Blackout, Downtown district. An entire avenue is dark. Streetlights are off and building windows are dark. Vehicle headlights are the only moving lights. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/solar-array-damage.mp3",
+    "set": "incident",
+    "incident_id": "solar-array-damage",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Solar Array Damage, Energy district. Solar panels are shattered and displaced. Broken panels and damaged equipment litter the array. A maintenance crew is needed. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/treatment-contamination.mp3",
+    "set": "incident",
+    "incident_id": "treatment-contamination",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Treatment Contamination, Water district. Treatment water is discoloured. Discoloured water moves through the plant channels with warning markers on affected equipment. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/pump-station-failure.mp3",
+    "set": "incident",
+    "incident_id": "pump-station-failure",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Pump Station Failure, Water district. The pump station has stopped. Pumps are inactive and machinery still. The reservoir level is visibly falling. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/reservoir-valve-burst.mp3",
+    "set": "incident",
+    "incident_id": "reservoir-valve-burst",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Reservoir Valve Burst, Water district. A valve has burst inside the reservoir plant. Water escapes from the burst valve and spreads through the plant interior around damaged equipment. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/turbid-tap-water.mp3",
+    "set": "incident",
+    "incident_id": "turbid-tap-water",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Turbid Tap Water, Residential district. Homes are receiving murky water. Murky water is visible at affected homes with water-quality alerts and household indicators. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/dry-fire-hydrant.mp3",
+    "set": "incident",
+    "incident_id": "dry-fire-hydrant",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Dry Fire Hydrant, Residential district. A hydrant has no water flow. The hydrant produces only a trickle while nearby emergency context shows the supply failure. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/brown-water-main.mp3",
+    "set": "incident",
+    "incident_id": "brown-water-main",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Brown Water Main, Downtown district. Rust-coloured water is spraying from a valve. Brown water erupts from a street valve and affects the road surface. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/filtration-bed-damage.mp3",
+    "set": "incident",
+    "incident_id": "filtration-bed-damage",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Filtration Bed Damage, Water district. Sludge is leaking from the filter tanks. A damaged filter bed leaks sludge with containment barriers around the tanks. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/thunderstorm-front.mp3",
+    "set": "incident",
+    "incident_id": "thunderstorm-front",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Thunderstorm Front, Downtown district. A storm front with lightning is arriving. Dark clouds cover the district, lightning flashes and rain begins to fall. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/heavy-rain-warning.mp3",
+    "set": "incident",
+    "incident_id": "heavy-rain-warning",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Heavy Rain Warning, Residential district. Heavy rain is overwhelming drainage. Rain sheets sweep the district, roads are wet, gutters overflow and water accumulates. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/heatwave.mp3",
+    "set": "incident",
+    "incident_id": "heatwave",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Heatwave, Residential district. Extreme heat is affecting the district. Heat shimmer rises from sun-baked surfaces, vegetation is dry and citizens seek shade. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/high-wind-event.mp3",
+    "set": "incident",
+    "incident_id": "high-wind-event",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. High Wind Event, Green district. Strong winds are moving through the city. Tree crowns bend, debris skitters down streets and smoke drifts with the wind. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/dense-fog-bank.mp3",
+    "set": "incident",
+    "incident_id": "dense-fog-bank",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Dense Fog Bank, Riverside district. Fog is reducing visibility. Localized fog settles over intersections and the river while incident labels stay readable. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/hailstorm.mp3",
+    "set": "incident",
+    "incident_id": "hailstorm",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Hailstorm, Downtown district. Hail is striking roofs and awnings. Falling hail hits rooftops and awnings, leaving wet and temporarily covered surfaces. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/ice-storm.mp3",
+    "set": "incident",
+    "incident_id": "ice-storm",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Ice Storm, Energy district. Ice is coating power lines and roads. Power lines and branches are iced, roads are slippery and traffic moves with caution. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/shelter-overflow.mp3",
+    "set": "incident",
+    "incident_id": "shelter-overflow",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Shelter Overflow, Residential district. The shelter is over capacity. Citizens queue outside the shelter with a visible capacity warning and an overflow area. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/temporary-shelter-collapse.mp3",
+    "set": "incident",
+    "incident_id": "temporary-shelter-collapse",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Temporary Shelter Collapse, Residential district. A temporary shelter has collapsed. Torn canvas and fallen supports scatter the site while displaced people receive emergency help. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/evacuation-route-blocked.mp3",
+    "set": "incident",
+    "incident_id": "evacuation-route-blocked",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Evacuation Route Blocked, Transport district. An evacuation route is blocked. Buses are stopped behind a road barrier and evacuation traffic is congested. An alternative route is indicated. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/school-lockdown.mp3",
+    "set": "incident",
+    "incident_id": "school-lockdown",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. School Lockdown, Residential district. The school is in lockdown. The school building is closed, citizens shelter inside and warning signage is displayed. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/nursing-home-evacuation.mp3",
+    "set": "incident",
+    "incident_id": "nursing-home-evacuation",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Nursing Home Evacuation, Medical district. Residents are being evacuated with assistance. Wheelchair-accessible transport and responders help residents along a marked evacuation route. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/displaced-families-arrival.mp3",
+    "set": "incident",
+    "incident_id": "displaced-families-arrival",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Displaced Families Arrival, Civic district. Families are arriving at civic hall. Citizens gather outside civic hall where reception and support activity is visible. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/night-cold-exposure.mp3",
+    "set": "incident",
+    "incident_id": "night-cold-exposure",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Night Cold Exposure, Residential district. People are exposed to the cold at night. Citizens huddle in sheltered areas while responders provide blankets and assistance. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/cell-tower-down.mp3",
+    "set": "incident",
+    "incident_id": "cell-tower-down",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Cell Tower Down, Downtown district. The communications tower is down. The tower is damaged and inactive, signal equipment is dark and a repair crew is on site. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/emergency-radio-failure.mp3",
+    "set": "incident",
+    "incident_id": "emergency-radio-failure",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Emergency Radio Failure, Civic district. Dispatch radio links are failing. Dispatch equipment indicators fail, responders show communication problems and a radio repair operation begins. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/fiber-cut.mp3",
+    "set": "incident",
+    "incident_id": "fiber-cut",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Fiber Cut, Civic district. An underground fiber cable is cut. A roadside excavation exposes the severed cable while utility repair workers attend. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/call-centre-overload.mp3",
+    "set": "incident",
+    "incident_id": "call-centre-overload",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Call Centre Overload, Civic district. Dispatch capacity is overloaded. The call centre shows busy indicators and queued calls with external service warnings. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/public-alert-failure.mp3",
+    "set": "incident",
+    "incident_id": "public-alert-failure",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Public Alert Failure, Civic district. Public warning sirens are silent. Sirens and public warning equipment are inactive with maintenance indicators visible. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/weather-radar-offline.mp3",
+    "set": "incident",
+    "incident_id": "weather-radar-offline",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Weather Radar Offline, Energy district. Weather radar coverage is unavailable. Radar equipment is inactive, display indicators are dark and a repair operation is underway. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/digital-signage-jamming.mp3",
+    "set": "incident",
+    "incident_id": "digital-signage-jamming",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Digital Signage Jamming, Downtown district. Digital billboards are corrupted. Billboards flicker with corrupted visuals while maintenance responds. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/stranded-delivery-van.mp3",
+    "set": "incident",
+    "incident_id": "stranded-delivery-van",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Stranded Delivery Van, Riverside district. A delivery van is trapped behind a closure. The van is stuck behind a blocked road with visible cargo and diversion indicators. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/warehouse-roof-collapse.mp3",
+    "set": "incident",
+    "incident_id": "warehouse-roof-collapse",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Warehouse Roof Collapse, Industrial district. A warehouse roof has collapsed. The roof is collapsed, debris and buried pallets surround the damaged warehouse structure. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/cargo-spill-at-depot.mp3",
+    "set": "incident",
+    "incident_id": "cargo-spill-at-depot",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Cargo Spill at Depot, Industrial district. Cargo is scattered across the depot. Containers are toppled and goods scattered, blocking the loading area. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/fuel-tanker-leak.mp3",
+    "set": "incident",
+    "incident_id": "fuel-tanker-leak",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Fuel Tanker Leak, Industrial district. A tanker is leaking fuel. A fuel tanker sits beside a visible liquid spill with a safety perimeter and emergency response. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/medical-supply-shortage.mp3",
+    "set": "incident",
+    "incident_id": "medical-supply-shortage",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Medical Supply Shortage, Medical district. Clinic shelves are empty. Medical staff inspect empty shelves and a supply delivery is prepared. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/grocery-stockout.mp3",
+    "set": "incident",
+    "incident_id": "grocery-stockout",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Grocery Stockout, Downtown district. Market shelves are bare. Market stalls stand empty with bare shelves and a replenishment operation. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "incidents/rail-freight-derailment.mp3",
+    "set": "incident",
+    "incident_id": "rail-freight-derailment",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. Rail Freight Derailment, Transport district. Freight wagons are derailed. Tilted wagons, damaged rail and scattered cargo block the railway line. All units, acknowledge and respond.",
+    "exists": true
+  },
+  {
+    "file": "generic/activation.mp3",
+    "set": "generic",
+    "incident_id": "",
+    "phase": "activation",
+    "text": "Civic Shift dispatch. New incident reported. All units, acknowledge and stand by.",
+    "exists": true
+  },
+  {
+    "file": "generic/escalation.mp3",
+    "set": "generic",
+    "incident_id": "",
+    "phase": "escalation",
+    "text": "Warning. The situation is escalating. Upgrade the response and protect residents.",
+    "exists": true
+  },
+  {
+    "file": "generic/dispatch.mp3",
+    "set": "generic",
+    "incident_id": "",
+    "phase": "dispatch",
+    "text": "Response unit dispatched. Proceed via the open route and confirm arrival.",
+    "exists": true
+  },
+  {
+    "file": "generic/arrival.mp3",
+    "set": "generic",
+    "incident_id": "",
+    "phase": "arrival",
+    "text": "Responders on scene. Beginning assigned work.",
+    "exists": true
+  },
+  {
+    "file": "generic/work.mp3",
+    "set": "generic",
+    "incident_id": "",
+    "phase": "work",
+    "text": "Crews are working the incident. Maintain the perimeter and report progress.",
+    "exists": true
+  },
+  {
+    "file": "generic/containment.mp3",
+    "set": "generic",
+    "incident_id": "",
+    "phase": "containment",
+    "text": "Incident contained. Continue mitigation and verify safety.",
+    "exists": true
+  },
+  {
+    "file": "generic/resolution.mp3",
+    "set": "generic",
+    "incident_id": "",
+    "phase": "resolution",
+    "text": "Incident resolved. Sector clear. Units may return to service.",
+    "exists": true
+  },
+  {
+    "file": "generic/failure.mp3",
+    "set": "generic",
+    "incident_id": "",
+    "phase": "failure",
+    "text": "Warning. Conditions have deteriorated. Immediate reassessment required.",
+    "exists": true
+  }
+]
