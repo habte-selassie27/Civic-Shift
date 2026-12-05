@@ -100,12 +100,12 @@ describe('dispatch validation and resource accounting', () => {
     expect(result).toEqual({ ok: false, error: 'INVALID_ACTION' });
   });
 
-  it('enforces one dispatch per player per day', () => {
+  it('allows multiple dispatches per player per day', () => {
     const first = dispatch(freshSnapshot(), IDENTITY_A, 'riverside-flood', 'team', 'a1');
     expect(first.ok).toBe(true);
     if (!first.ok) return;
     const second = dispatch(first.value, IDENTITY_A, 'clinic-check', 'team', 'a2');
-    expect(second).toEqual({ ok: false, error: 'ACTION_LIMIT_REACHED' });
+    expect(second.ok).toBe(true);
   });
 
   it('rejects duplicate idempotency keys', () => {
@@ -119,6 +119,8 @@ describe('dispatch validation and resource accounting', () => {
   it('rejects spending the last unit twice when resources are exhausted', () => {
     const base = freshSnapshot();
     base.town.resources.team = 1;
+    // Urgent incidents, so the last unit is not held in the emergency reserve.
+    for (const mission of base.town.missions) mission.evolution = 1;
     const first = dispatch(base, IDENTITY_A, 'riverside-flood', 'team', 'last-a');
     expect(first.ok).toBe(true);
     if (!first.ok) return;
@@ -161,7 +163,7 @@ describe('dispatch validation and resource accounting', () => {
 });
 
 describe('community directive voting', () => {
-  it('records one immutable vote per trusted player', () => {
+  it('lets a player change their vote and moves the tally', () => {
     const first = applyVote(
       freshSnapshot(),
       { cycleId: '2026-11-27', directiveId: 'protect-people', idempotencyKey: 'vote-a' },
@@ -177,7 +179,11 @@ describe('community directive voting', () => {
       IDENTITY_A,
       NOW,
     );
-    expect(again).toEqual({ ok: false, error: 'ALREADY_VOTED' });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.value.town.cycle.votes['protect-people']).toBe(0);
+    expect(again.value.town.cycle.votes['secure-future']).toBe(1);
+    expect(again.value.town.cycle.voterChoices[IDENTITY_A.playerKey]).toBe('secure-future');
   });
 
   it('rejects an unknown directive', () => {
