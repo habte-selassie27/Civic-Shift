@@ -10,6 +10,8 @@ app.route('/internal', internal);
 
 app.get('/api/health', (c) => c.json({ status: 'ok', game: 'civic-shift' }));
 
+// Direct QA reset lives at /internal/qa-reset (mounted above).
+
 serve({
   fetch: app.fetch,
   createServer,

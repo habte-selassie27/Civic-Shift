@@ -84,24 +84,27 @@ internal.post('/menu/qa-resolve', async (c) => {
  * Moderator-only QA reset: wipes today's shared town so the next load creates
  * a fresh daily challenge. Never exposed to ordinary players.
  */
+const performQaReset = async (scope: string) => {
+  const keys = keyBuilder(scope);
+  await Promise.all([
+    redis.del(keys.town),
+    redis.del(keys.players),
+    redis.del(keys.leaderboard),
+    redis.del(keys.version),
+    redis.del(keys.presence),
+  ]);
+  await redisRepository.commit(scope, 0, {
+    town: createDailyTown(scope, serverNow()).town,
+    players: {},
+    leaderboard: {},
+  });
+};
+
 internal.post('/menu/qa-reset', async (c) => {
   await c.req.json<MenuItemRequest>().catch(() => undefined);
   try {
     const scope = installationScope();
-    const keys = keyBuilder(scope);
-    await Promise.all([
-      redis.del(keys.town),
-      redis.del(keys.players),
-      redis.del(keys.leaderboard),
-      redis.del(keys.version),
-      redis.del(keys.presence),
-    ]);
-    // Prime a fresh town so the next read cannot race with another reset.
-    await redisRepository.commit(scope, 0, {
-      town: createDailyTown(scope, serverNow()).town,
-      players: {},
-      leaderboard: {},
-    });
+    await performQaReset(scope);
     return c.json<UiResponse>({
       showToast: {
         text: 'QA: today’s game reset. Reload the post for a fresh 10-incident shift.',
@@ -110,6 +113,26 @@ internal.post('/menu/qa-reset', async (c) => {
     });
   } catch (error) {
     console.error('[civic] QA reset crashed', error);
+    return c.json<UiResponse>({
+      showToast: { text: 'QA reset failed. Check server logs.', appearance: 'neutral' },
+    });
+  }
+});
+
+/** Direct QA reset for a playtest that cannot use the moderator menu. */
+internal.post('/qa-reset', async (c) => {
+  try {
+    const body = await c.req.json<{ scope?: string }>().catch(() => ({ scope: undefined }));
+    const scope = body?.scope || installationScope();
+    await performQaReset(scope);
+    return c.json<UiResponse>({
+      showToast: {
+        text: 'QA: today’s game reset. Reload the post for a fresh 10-incident shift.',
+        appearance: 'success',
+      },
+    });
+  } catch (error) {
+    console.error('[civic] direct QA reset crashed', error);
     return c.json<UiResponse>({
       showToast: { text: 'QA reset failed. Check server logs.', appearance: 'neutral' },
     });

@@ -57,3 +57,17 @@ export const postOperation = (request: OperationRequest): Promise<ApiResult<Game
 
 export const postHeartbeat = (missionId: string | null): Promise<ApiResult<GameView>> =>
   post('/api/heartbeat', { missionId });
+
+/** Moderator/direct QA reset. Returns true when the shared state was cleared. */
+export const postQaReset = async (): Promise<boolean> => {
+  try {
+    const response = await fetch('/internal/qa-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: '{}',
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
