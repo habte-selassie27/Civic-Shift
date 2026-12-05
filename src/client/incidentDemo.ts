@@ -104,3 +104,40 @@ export const buildIncidentDemo = (
     spec,
   };
 };
+
+/**
+ * QA-only: a previewed incident stays in the live world after the preview is
+ * closed. It is never added to production state — this is a display projection
+ * derived from the shared visual model, cleared on QA reset.
+ */
+export const pinnedIncidentFor = (
+  view: GameView | null,
+  previewNumber: number | null,
+  qa: boolean,
+): ViewIncident | null =>
+  qa && view && previewNumber !== null
+    ? buildIncidentDemo(view, previewNumber)?.incident ?? null
+    : null;
+
+/** One incident list shared by the renderer and the incident audio lifecycle. */
+export const incidentsForDisplay = (
+  view: GameView | null,
+  demo: IncidentDemo | null,
+  pinned: ViewIncident | null,
+): readonly ViewIncident[] => {
+  if (!view) return [];
+  if (demo) return [demo.incident];
+  if (!pinned || view.incidents.some((incident) => incident.id === pinned.id)) {
+    return view.incidents;
+  }
+  return [...view.incidents, pinned];
+};
+
+/** The map's incidents: fixed ones leave the map once the server marks them complete. */
+export const unfixedIncidents = (
+  view: GameView,
+  incidents: readonly ViewIncident[],
+): readonly ViewIncident[] => {
+  const fixed = new Set(view.missions.filter((mission) => mission.completed).map((mission) => mission.incidentId));
+  return incidents.filter((incident) => !fixed.has(incident.id));
+};
