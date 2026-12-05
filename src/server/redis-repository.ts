@@ -54,6 +54,12 @@ export const redisRepository: GameRepository = {
     return entries;
   },
 
+  async expire(scope: string, seconds: number): Promise<void> {
+    const keys = keyBuilder(scope);
+    await Promise.all([keys.town, keys.players, keys.leaderboard, keys.version, keys.presence]
+      .map((key) => redis.expire(key, seconds).catch(() => undefined)));
+  },
+
   async writePresence(scope: string, playerKey: string, entry: PresenceEntry): Promise<void> {
     await redis.hSet(keyBuilder(scope).presence, { [playerKey]: JSON.stringify(entry) });
   },
