@@ -1,6 +1,7 @@
 import { SEVERITY_WEIGHT } from './constants';
 import { DAILY_ACTION_POINTS } from './types';
 import { UTC_DAY_MS, startOfUtcDay } from './daily';
+import { seasonIdFor } from './season';
 import { MAX_PLAYER_HISTORY } from './types';
 import type {
   OutcomeGrade,
@@ -43,13 +44,20 @@ export const advanceStreak = (
   cycleId: string,
 ): PlayerRecord => {
   if (player.lastCompletedCycle === cycleId) return player;
-  const { streak, completed } = computeStreak(
-    player.lastCompletedCycle,
-    cycleId,
-    player.streak,
-  );
+  const computed = computeStreak(player.lastCompletedCycle, cycleId, player.streak);
+  let streak = computed.streak;
+  const completed = computed.completed;
+  // Streak shield: once per season, missing exactly one day does not break the streak.
+  const season = seasonIdFor(cycleId);
+  let shieldUsedSeason = player.shieldUsedSeason ?? null;
+  const gap = player.lastCompletedCycle ? startOfUtcDay(cycleId) - startOfUtcDay(player.lastCompletedCycle) : 0;
+  if (gap === 2 * UTC_DAY_MS && player.streak > 0 && shieldUsedSeason !== season) {
+    streak = player.streak + 1;
+    shieldUsedSeason = season;
+  }
   const next: PlayerRecord = {
     ...player,
+    shieldUsedSeason,
     streak,
     bestStreak: Math.max(player.bestStreak, streak),
     completed: player.completed + completed,
