@@ -65,7 +65,7 @@ describe('QA unlimited-action mode', () => {
     }, identity, NOW);
     expect(voteTwo.ok).toBe(true);
     if (voteTwo.ok) {
-      expect(voteTwo.value.town.cycle.votes[scenario.directives[0]!.id]).toBe(1);
+      expect(voteTwo.value.town.cycle.votes[scenario.directives[0]!.id]).toBe(0);
       expect(voteTwo.value.town.cycle.votes[scenario.directives[1]!.id]).toBe(1);
     }
   });
@@ -93,20 +93,48 @@ describe('QA unlimited-action mode', () => {
     expect(dispatch.ok).toBe(true);
   });
 
-  it('allows work and repair without stage or arrival requirements in QA', () => {
+  it('still requires a crew on scene for work and repair in QA', () => {
     const { snapshot } = scenarioFor(QA);
     const mission = snapshot.town.missions[0]!;
-    mission.stage = 'locate'; // deliberately wrong stage, no units arrived
+    mission.stage = 'locate'; // deliberately wrong stage, no crew on scene
+    const attempt = (action: 'work' | 'repair', key: string) => applyOperation(snapshot, {
+      cycleId: snapshot.town.cycle.id,
+      missionId: mission.id,
+      action,
+      effort: 1,
+      doctrine: 'rescue',
+      idempotencyKey: key,
+    }, identity, NOW);
     for (const action of ['work', 'repair'] as const) {
+      expect(attempt(action, `qa-${action}-no-crew`).ok).toBe(false);
+    }
+    // Rescue, fortify and restore without a vehicle used to add work remotely; now refused.
+    for (const action of ['rescue', 'fortify', 'restore'] as const) {
       const result = applyOperation(snapshot, {
         cycleId: snapshot.town.cycle.id,
         missionId: mission.id,
         action,
         effort: 1,
         doctrine: 'rescue',
-        idempotencyKey: `qa-${action}-no-arrival`,
+        idempotencyKey: `qa-${action}-no-vehicle`,
       }, identity, NOW);
-      expect(result.ok).toBe(true);
+      expect(result).toEqual({ ok: false, error: 'UNIT_UNAVAILABLE' });
+    }
+
+    // A fleet crew working on scene unlocks both; QA still skips stage order.
+    const index = snapshot.town.vehicles.findIndex((v) => v.type === 'engineer');
+    snapshot.town.vehicles[index] = {
+      ...snapshot.town.vehicles[index]!,
+      phase: 'working',
+      status: 'working',
+      available: false,
+      assignedMission: mission.id,
+      incidentId: mission.incidentId,
+      workStartedAt: NOW.toISOString(),
+      workDurationMs: 120_000,
+    };
+    for (const action of ['work', 'repair'] as const) {
+      expect(attempt(action, `qa-${action}-crew`).ok).toBe(true);
     }
   });
 
