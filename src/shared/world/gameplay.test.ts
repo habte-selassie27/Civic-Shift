@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { applyOperation, applyIncidentDamage, createMissions, createTown, resolveCycle } from '../engine';
 import { SCENARIO_BY_ID } from '../scenarios';
 import type { OperationInput, ScenarioDefinition, TownState, TrustedIdentity } from '../types';
+import { supportUnitType } from '../types';
 import { CITY_GRAPH } from './road-graph';
-import { applyDispatchVehicle, settleVehicles } from './dispatch';
+import { applyDispatchVehicle, FULL_FIX_MS, settleVehicles } from './dispatch';
 
 const NOW = new Date('2026-11-27T12:00:00.000Z');
 const T0 = NOW.getTime();
@@ -165,7 +166,7 @@ describe('Rescue', () => {
     if (!result.ok) return;
     const next = result.value.town;
     // settle the vehicle work
-    settleVehicles(next, SCENARIO_BY_ID.get('first-response')!, T0 + 60_000, CITY_GRAPH);
+    settleVehicles(next, SCENARIO_BY_ID.get('first-response')!, T0 + FULL_FIX_MS + 60_000, CITY_GRAPH);
     const after = next.civilianState[incidentDef.district]!.atRisk;
     expect(after).toBeLessThanOrEqual(districtBefore);
     expect(next.missions.find((m) => m.id === mission.id)!.workUnits).toBeGreaterThan(0);
@@ -182,7 +183,7 @@ describe('Fortify', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const next = result.value.town;
-    settleVehicles(next, SCENARIO_BY_ID.get('broken-crossing')!, T0 + 60_000, CITY_GRAPH);
+    settleVehicles(next, SCENARIO_BY_ID.get('broken-crossing')!, T0 + FULL_FIX_MS + 60_000, CITY_GRAPH);
     // fortification visible: damaged road restored / protection installed
     const key = `${incident.tile.x},${incident.tile.y}`;
     expect(next.roadStates[key]?.blocked ?? false).toBe(false);
@@ -199,7 +200,7 @@ describe('Restore', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const next = result.value.town;
-    settleVehicles(next, SCENARIO_BY_ID.get('broken-crossing')!, T0 + 60_000, CITY_GRAPH);
+    settleVehicles(next, SCENARIO_BY_ID.get('broken-crossing')!, T0 + FULL_FIX_MS + 60_000, CITY_GRAPH);
     const key = `${incident.tile.x},${incident.tile.y}`;
     expect(next.roadStates[key]?.blocked ?? false).toBe(false);
   });
@@ -239,15 +240,19 @@ describe('Incident completion', () => {
     const scenario = SCENARIO_BY_ID.get('first-response')!;
     const incident = scenario.incidents.find((i) => i.id === 'clinic-check')!;
     const mission = town.missions.find((m) => m.incidentId === incident.id)!;
-    // rescue twice (demand=2)
-    let r = op(town, { missionId: mission.id, action: 'rescue', doctrine: 'rescue', idempotencyKey: 'c1' });
+    // Two real crews, one unit each (demand=2); the fix lands when their work does.
+    const crews = town.vehicles.filter((v) => v.type === supportUnitType('rescue', incident.category) && v.available);
+    let r = op(town, { missionId: mission.id, action: 'rescue', doctrine: 'rescue', idempotencyKey: 'c1', vehicleId: crews[0]!.id });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     let next = r.value.town;
-    r = op(next, { missionId: mission.id, action: 'rescue', doctrine: 'rescue', idempotencyKey: 'c2' });
+    r = op(next, { missionId: mission.id, action: 'rescue', doctrine: 'rescue', idempotencyKey: 'c2', vehicleId: crews[1]!.id });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     next = r.value.town;
+    // Nothing is fixed remotely: no work has landed while the crews are on the road.
+    expect(next.missions.find((x) => x.id === mission.id)!.completed).toBe(false);
+    settleVehicles(next, scenario, T0 + FULL_FIX_MS + 60_000, CITY_GRAPH);
     const m = next.missions.find((x) => x.id === mission.id)!;
     expect(m.workUnits + m.repairUnits).toBeGreaterThanOrEqual(incident.demand);
     expect(m.completed).toBe(true);
@@ -331,10 +336,12 @@ describe('Multiple players contributing to one objective', () => {
     const A = { playerKey: 't2_alice', username: 'alice' };
     const B = { playerKey: 't2_bob', username: 'bob' };
     let snap = { town, players: {}, leaderboard: {} };
-    let r = applyOperation(snap, { cycleId: town.cycle.id, missionId: mission.id, action: 'rescue', effort: 1, doctrine: 'rescue', idempotencyKey: 'mp-a' }, A, NOW);
+    const crews = town.vehicles.filter((v) => v.type === supportUnitType('rescue', incident.category) && v.available);
+    let r = applyOperation(snap, { cycleId: town.cycle.id, missionId: mission.id, action: 'rescue', effort: 1, doctrine: 'rescue', idempotencyKey: 'mp-a', vehicleId: crews[0]!.id }, A, NOW);
     expect(r.ok).toBe(true); if (!r.ok) return; snap = r.value;
-    r = applyOperation(snap, { cycleId: town.cycle.id, missionId: mission.id, action: 'rescue', effort: 1, doctrine: 'rescue', idempotencyKey: 'mp-b' }, B, NOW);
+    r = applyOperation(snap, { cycleId: town.cycle.id, missionId: mission.id, action: 'rescue', effort: 1, doctrine: 'rescue', idempotencyKey: 'mp-b', vehicleId: crews[1]!.id }, B, NOW);
     expect(r.ok).toBe(true); if (!r.ok) return; snap = r.value;
+    settleVehicles(snap.town, scenario, T0 + FULL_FIX_MS + 60_000, CITY_GRAPH);
     const m = snap.town.missions.find((x) => x.id === mission.id)!;
     expect(m.contributors).toContain('t2_alice');
     expect(m.contributors).toContain('t2_bob');
