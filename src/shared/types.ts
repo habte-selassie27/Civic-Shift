@@ -1,3 +1,5 @@
+import type { CrewId } from './crews';
+import type { DivisionId, SeasonRecord } from './season';
 /**
  * CIVIC SHIFT canonical domain types.
  *
@@ -251,7 +253,7 @@ export type CycleState = {
   openedAt: string;
   /** Community directive tally; winning directive grants a resolution bonus. */
   votes: Record<string, number>;
-  /** Trusted player keys that voted; enforces one vote per player per day. */
+  /** Trusted player keys that have voted at least once; votes can be changed. */
   voterKeys: string[];
   /** Player key -> chosen directive, used only for that player's own view. */
   voterChoices: Record<string, string>;
@@ -301,6 +303,16 @@ export type TownState = {
   evolutionLevel: number;
   evolutionLog: string[];
   extraIncidents: IncidentDefinition[];
+  /** 2 = daily pools sized to the ten-incident challenge (one-time top-up done). */
+  poolVersion?: number;
+  /** Set on a player's private Daily Rush town (see shared/rush.ts). */
+  rush?: RushInfo | null;
+  /** Today's Daily Rush results per player (shared town only). */
+  rushResults?: Record<string, RushResult>;
+  /** Final crew totals and winner for recent days, newest first. */
+  crewHistory?: CrewDayResult[];
+  /** Today's server-confirmed live score events (see shared/liveScore.ts). */
+  scoreEvents: ScoreEvent[];
   /** Most recent persisted daily report, carried across cycle rollover. */
   lastReport: DailyReport | null;
   contributions: Contribution[];
@@ -365,6 +377,57 @@ export type Mission = {
   targetMs?: number | undefined;
   /** Runtime state for the daily campaign. */
   status?: 'locked' | 'available' | 'active' | 'contained' | 'resolved' | 'failed' | undefined;
+};
+
+/** A private Daily Rush town: one player, a fixed time window. */
+export type RushInfo = {
+  readonly playerKey: string;
+  readonly startedAt: string;
+  readonly endsAt: string;
+};
+
+/** A player's Daily Rush result, checked and recorded by the server. */
+export type RushResult = {
+  readonly playerKey: string;
+  readonly username: string;
+  readonly cycleId: string;
+  readonly score: number;
+  /** Incidents fixed (of 10). */
+  readonly fixed: number;
+  /** Shared-pool units spent. */
+  readonly used: number;
+  /** Time from start until the last fix (all 10), or the time played so far. */
+  readonly timeMs: number;
+  /** All ten fixed, or the time window closed. */
+  readonly finished: boolean;
+  readonly allFixed: boolean;
+};
+
+/** One finished day of the crew competition. */
+export type CrewDayResult = {
+  readonly cycleId: string;
+  readonly totals: Record<CrewId, number>;
+  readonly winner: CrewId | null;
+  /** Members of the winning crew who scored that day. */
+  readonly champions?: readonly string[];
+};
+
+/** What a live score event was earned for. */
+export type ScoreEventKind = 'first-on-scene' | 'work' | 'fixed' | 'before-escalation';
+
+/**
+ * One server-confirmed scoring moment. The id is derived from what happened
+ * (cycle, incident, kind, crew), so the same moment can never pay twice.
+ */
+export type ScoreEvent = {
+  readonly id: string;
+  readonly cycleId: string;
+  readonly playerKey: string;
+  readonly incidentId: string;
+  readonly incidentTitle: string;
+  readonly kind: ScoreEventKind;
+  readonly points: number;
+  readonly at: string;
 };
 
 export type UnitType = 'rescue' | 'engineer' | 'medical' | 'supply';
@@ -533,6 +596,10 @@ export const missionUnitType = (category: IncidentCategory): UnitType => {
   return 'rescue';
 };
 
+/** Vehicle type a support operation sends: engineers fortify and restore; rescue sends the incident's own unit type. */
+export const supportUnitType = (action: 'rescue' | 'fortify' | 'restore', category: IncidentCategory): UnitType =>
+  action === 'fortify' || action === 'restore' ? 'engineer' : missionUnitType(category);
+
 export type PlayerHistoryEntry = {
   readonly cycleId: string;
   readonly incidentId: string;
@@ -567,6 +634,23 @@ export type PlayerRecord = {
   role: string;
   history: PlayerHistoryEntry[];
   achievements: string[];
+  /** The crew this player competes for (see shared/crews.ts). */
+  crew?: CrewId | null;
+  /** Day the player joined their current crew. */
+  crewJoinedCycle?: string | null;
+  /** Last day the player picked or changed crew (one change per day). */
+  crewChangedCycle?: string | null;
+  /** Opted in to showing their crew on their Reddit flair. */
+  crewFlair?: boolean;
+  /** Flair text the game last set on Reddit (null: none set by the game). */
+  crewFlairText?: string | null;
+  /** Weekly seasons (see shared/season.ts). */
+  division?: DivisionId;
+  seasonId?: string | null;
+  seasonPoints?: number;
+  seasonHistory?: SeasonRecord[];
+  /** Season whose streak shield was used (one per season). */
+  shieldUsedSeason?: string | null;
 };
 
 export type GameSnapshot = {
