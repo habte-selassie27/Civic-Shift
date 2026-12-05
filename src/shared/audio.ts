@@ -160,7 +160,7 @@ export const INCIDENT_AUDIO: Readonly<Record<string, IncidentAudioProfile>> = {
   'clinic-blackout': { id: 'clinic-blackout', effects: [effect('alarm', 0.24, 1.6), effect('radio', 0.22, 2.6), effect('silence', 0.12, 2)], ambient: 'radio', hazard: 'Clinic dark with only emergency lighting' },
   'heatstroke-cluster': { id: 'heatstroke-cluster', effects: [effect('crowd', 0.26, 3), effect('siren', 0.2, 2.4), effect('radio', 0.2, 2.2)], ambient: 'crowd', hazard: 'Citizens needing aid in the heat' },
   'market-food-contamination': { id: 'market-food-contamination', effects: [effect('crowd', 0.3, 3), effect('radio', 0.22, 2.4), effect('alarm', 0.16, 1.2)], ambient: 'crowd', hazard: 'Contaminated stall and affected shoppers' },
-  'school-flu': { id: 'school-flu', effects: [effect('crowd', 0.18, 3), effect('radio', 0.24, 2.6), effect('beacon', 0.14, 1.4)], ambient: 'crowd', hazard: 'Empty classrooms during the outbreak' },
+  'school-flu-outbreak': { id: 'school-flu-outbreak', effects: [effect('crowd', 0.18, 3), effect('radio', 0.24, 2.6), effect('beacon', 0.14, 1.4)], ambient: 'crowd', hazard: 'Empty classrooms during the outbreak' },
   'intersection-crash': { id: 'intersection-crash', effects: [effect('explosion', 0.34, 1), effect('glass', 0.28, 1.2), effect('siren', 0.34, 3.4), effect('crowd', 0.2, 2.4)], ambient: 'sirens', hazard: 'Collision blocking the junction' },
   'plaza-distress-call': { id: 'plaza-distress-call', effects: [effect('crowd', 0.3, 3.2), effect('radio', 0.28, 2.6), effect('siren', 0.16, 2)], ambient: 'crowd', hazard: 'Citizen in distress with a concerned crowd' },
   'bridge-deck-crack': { id: 'bridge-deck-crack', effects: [effect('collapse', 0.3, 1.8), effect('machinery', 0.22, 2.8), effect('alarm', 0.18, 1.2)], ambient: 'traffic', hazard: 'Fissure splitting the bridge deck' },
@@ -234,18 +234,30 @@ export type VoiceContext = {
 export const voiceLineFor = (id: string, phase: IncidentAudioPhase, context: VoiceContext): string => {
   const profile = audioProfileFor(id);
   const where = `${context.district} grid ${context.tile.x},${context.tile.y}`;
-  const header = `Civic Shift dispatch. ${context.title}, ${where}. Severity ${context.severity}. ${profile.hazard}.`;
+  const severity = `Severity ${context.severity}.`;
+  const header = `Civic Shift dispatch. ${context.title}, ${where}. ${severity} ${profile.hazard}.`;
   switch (phase) {
     case 'activation': return `${header} All units, acknowledge and stand by.`;
-    case 'escalation': return `${header} Situation escalating. Upgrade the response and protect nearby residents.`;
-    case 'dispatch': return `Dispatch to unit: ${context.title}, ${where}. Proceed via the open route. Confirm arrival.`;
-    case 'arrival': return `Unit on scene at ${where}. ${context.title} located. Begin assigned work.`;
-    case 'work': return `Crews working ${context.title} at ${where}. Maintain the perimeter and report progress.`;
-    case 'containment': return `${context.title} at ${where} is contained. Continue mitigation and verify safety.`;
-    case 'resolution': return `${context.title} at ${where} resolved. Sector clear. Units may return to service.`;
-    case 'failure': return `Warning. ${context.title} at ${where} has deteriorated. Immediate reassessment required.`;
+    case 'escalation': return `Escalation at ${where}. ${context.title}. ${severity} Upgrade response and protect residents.`;
+    case 'dispatch': return `Dispatch to unit: ${context.title}, ${where}. ${severity} Proceed via the open route. Confirm arrival.`;
+    case 'arrival': return `Unit on scene at ${where}. ${context.title} located. ${severity} Begin assigned work.`;
+    case 'work': return `Crews working ${context.title} at ${where}. ${severity} Maintain the perimeter and report progress.`;
+    case 'containment': return `${context.title} at ${where} is contained. ${severity} Continue mitigation and verify safety.`;
+    case 'resolution': return `${context.title} at ${where} resolved. ${severity} Sector clear. Units may return to service.`;
+    case 'failure': return `Warning. ${context.title} at ${where} has deteriorated. ${severity} Immediate reassessment required.`;
   }
 };
 
 /** Captions mirror every spoken line for accessibility. */
 export const captionFor = voiceLineFor;
+
+/** Bundled, licensed audio assets. Every incident has a recorded ambient bed,
+ * recorded voice lines for all eight phases, and recorded effect assets. The
+ * synthesized system above remains a runtime fallback if a file is missing. */
+export const AUDIO_ASSETS = {
+  enabled: true,
+  ambient: (id: string): string => `/audio/ambient/${encodeURIComponent(id)}.ogg`,
+  voice: (id: string, phase: IncidentAudioPhase): string =>
+    `/audio/voice/${encodeURIComponent(id)}-${encodeURIComponent(phase)}.mp3`,
+  sfx: (kind: SoundEffectKind): string => `/audio/sfx/${encodeURIComponent(kind)}.ogg`,
+} as const;
