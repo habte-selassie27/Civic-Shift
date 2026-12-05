@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { crewById, type CrewId } from '../shared/crews';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { connectRealtime, context } from '@devvit/web/client';
 import type { Connection } from '@devvit/web/client';
-import { fetchState, postHeartbeat, postOperation, postVote } from './api';
+import { fetchRush, fetchState, postHeartbeat, postOperation, postQaPinIncident, postVote, postCrew, postCrewFlair, postRushOperation, postRushStart } from './api';
 import type { GameView, OperationRequest } from '../shared/api';
 import type { DispatchDoctrine } from '../shared/types';
 
@@ -15,10 +16,16 @@ export const useGame = () => {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
+  // 'city' plays the shared town; 'rush' plays your private Daily Rush town.
+  const [mode, setMode] = useState<'city' | 'rush'>('city');
+  const modeRef = useRef<'city' | 'rush'>('city');
 
   const load = useCallback(async () => {
-    setLoading(true);
-    const result = await fetchState();
+    const rush = modeRef.current === 'rush';
+    if (!rush) setLoading(true);
+    const result = rush ? await fetchRush() : await fetchState();
+    // Ignore a reply for the mode the player has already left.
+    if ((modeRef.current === 'rush') !== rush) return;
     if (result.ok) {
       setView(result.value);
     } else {
@@ -26,6 +33,36 @@ export const useGame = () => {
     }
     setLoading(false);
   }, []);
+
+  /** Start (or resume) today's Daily Rush and switch to it. */
+  const startRush = useCallback(async (): Promise<boolean> => {
+    setBusy(true);
+    setNotice(null);
+    const result = await postRushStart();
+    if (result.ok) {
+      modeRef.current = 'rush';
+      setMode('rush');
+      setView(result.value);
+    } else {
+      setNotice({ kind: 'error', text: result.message });
+    }
+    setBusy(false);
+    return result.ok;
+  }, []);
+
+  /** Back to the shared city (your rush keeps its clock and result). */
+  const leaveRush = useCallback(() => {
+    modeRef.current = 'city';
+    setMode('city');
+    void load();
+  }, [load]);
+
+  // The rush town is private: no realtime pushes, so poll it while racing.
+  useEffect(() => {
+    if (mode !== 'rush') return undefined;
+    const timer = window.setInterval(() => { void load(); }, 4000);
+    return () => window.clearInterval(timer);
+  }, [mode, load]);
 
   useEffect(() => {
     void load();
@@ -41,7 +78,8 @@ export const useGame = () => {
             typeof data === 'object' &&
             data !== null &&
             'type' in data &&
-            data.type === 'city-update'
+            data.type === 'city-update' &&
+            modeRef.current === 'city'
           ) {
             void load();
           }
@@ -62,8 +100,9 @@ export const useGame = () => {
 
   useEffect(() => {
     const beat = () => {
+      if (modeRef.current !== 'city') return;
       void postHeartbeat(null).then((result) => {
-        if (result.ok) setView(result.value);
+        if (result.ok && modeRef.current === 'city') setView(result.value);
       });
     };
     beat();
@@ -106,7 +145,8 @@ export const useGame = () => {
       if (!view) return false;
       setBusy(true);
       setNotice(null);
-      const result = await postOperation({
+      const send = modeRef.current === 'rush' ? postRushOperation : postOperation;
+      const result = await send({
         cycleId: view.cycleId,
         missionId,
         action,
@@ -145,5 +185,54 @@ export const useGame = () => {
     [view],
   );
 
-  return { view, loading, busy, notice, load, vote, operate, setNotice };
+  /** QA-only: persist a previewed incident as a real target in the shared town. */
+  const qaPin = useCallback(
+    async (number: number, remove = false): Promise<GameView | null> => {
+      setNotice(null);
+      const result = await postQaPinIncident(number, remove);
+      if (result.ok) {
+        setView(result.value);
+        return result.value;
+      }
+      setNotice({ kind: 'error', text: result.message });
+      return null;
+    },
+    [],
+  );
+
+  const joinCrew = useCallback(
+    async (crew: CrewId): Promise<boolean> => {
+      setBusy(true);
+      setNotice(null);
+      const result = await postCrew(crew);
+      if (result.ok) {
+        setView(result.value);
+        setNotice({ kind: 'success', text: `You joined the ${crewById(crew).name}. Your points now count for your crew too.` });
+      } else {
+        setNotice({ kind: 'error', text: result.message });
+      }
+      setBusy(false);
+      return result.ok;
+    },
+    [],
+  );
+
+  const setCrewFlair = useCallback(async (enabled: boolean): Promise<boolean> => {
+    setBusy(true);
+    setNotice(null);
+    const result = await postCrewFlair(enabled);
+    if (result.ok) {
+      setView(result.value);
+      setNotice({
+        kind: 'success',
+        text: enabled ? 'Crew flair on. Your Reddit flair now shows your crew.' : 'Crew flair off. The game removed the flair it set.',
+      });
+    } else {
+      setNotice({ kind: 'error', text: result.message });
+    }
+    setBusy(false);
+    return result.ok;
+  }, []);
+
+  return { view, loading, busy, notice, load, vote, operate, qaPin, joinCrew, setCrewFlair, setNotice, mode, startRush, leaveRush };
 };
