@@ -1,3 +1,6 @@
+import { DISTRICT_LABELS } from './constants';
+import { INCIDENT_VISUAL_SPECS } from './world/incidentVisuals';
+
 export type Sound = 'deploy' | 'objective' | 'milestone' | 'alert' | 'vote' | 'road' | 'build' | 'bird';
 
 export type SoundMotif = {
@@ -90,10 +93,20 @@ export const ambientMixFor = ({ weather, night, waterLevel, activity }: AmbientS
   };
 };
 
-export const VOLUME_STEPS = [0, 0.7, 1] as const;
+/** Off, then 10% steps up to full volume. */
+export const VOLUME_STEPS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1] as const;
+
+/** Index of the step closest to a volume (tolerates values between steps). */
+const nearestStep = (current: number): number =>
+  VOLUME_STEPS.reduce<number>((best, step, index) =>
+    Math.abs(step - current) < Math.abs(VOLUME_STEPS[best]! - current) ? index : best, 0);
+
+/** One step louder (+1) or quieter (−1), clamped to Off and 100%. */
+export const stepVolume = (current: number, direction: 1 | -1): number =>
+  VOLUME_STEPS[Math.max(0, Math.min(VOLUME_STEPS.length - 1, nearestStep(current) + direction))]!;
 
 export const nextVolume = (current: number): number => {
-  const index = VOLUME_STEPS.findIndex((step) => step === current);
+  const index = nearestStep(current);
   return VOLUME_STEPS[(index + 1) % VOLUME_STEPS.length]!;
 };
 
@@ -212,6 +225,9 @@ export const INCIDENT_AUDIO: Readonly<Record<string, IncidentAudioProfile>> = {
   'medical-supply-shortage': { id: 'medical-supply-shortage', effects: [effect('radio', 0.3, 3), effect('silence', 0.22, 2.8), effect('crowd', 0.18, 2.4)], ambient: 'radio', hazard: 'Empty clinic medical shelves' },
   'grocery-stockout': { id: 'grocery-stockout', effects: [effect('crowd', 0.3, 3), effect('radio', 0.24, 2.6), effect('silence', 0.18, 2.4)], ambient: 'crowd', hazard: 'Bare shelves at the market stalls' },
   'rail-freight-derailment': { id: 'rail-freight-derailment', effects: [effect('collapse', 0.48, 2.4), effect('explosion', 0.24, 1), effect('machinery', 0.3, 3.4), effect('siren', 0.24, 3)], ambient: 'sirens', hazard: 'Derailed wagons blocking the railway' },
+  'evolved-smoke': { id: 'evolved-smoke', effects: [effect('fireCrackle', 0.38, 3.4), effect('wind', 0.28, 3), effect('siren', 0.2, 2.6)], ambient: 'sirens', hazard: 'Secondary smoke spreading through the district' },
+  'evolved-outage': { id: 'evolved-outage', effects: [effect('sparks', 0.32, 2.4), effect('radio', 0.26, 2.8), effect('alarm', 0.2, 1.6)], ambient: 'radio', hazard: 'Secondary power outage affecting nearby blocks' },
+  'evolved-roadblock': { id: 'evolved-roadblock', effects: [effect('collapse', 0.34, 2), effect('machinery', 0.26, 3), effect('siren', 0.22, 2.6)], ambient: 'traffic', hazard: 'New road blockage diverting emergency traffic' },
 };
 
 export const audioProfileFor = (id: string): IncidentAudioProfile =>
@@ -251,13 +267,86 @@ export const voiceLineFor = (id: string, phase: IncidentAudioPhase, context: Voi
 /** Captions mirror every spoken line for accessibility. */
 export const captionFor = voiceLineFor;
 
-/** Bundled, licensed audio assets. Every incident has a recorded ambient bed,
- * recorded voice lines for all eight phases, and recorded effect assets. The
- * synthesized system above remains a runtime fallback if a file is missing. */
+/** Bundled audio assets. Every library incident has a recorded ambient bed and
+ * its own spoken announcement; each lifecycle step has one shared dispatcher
+ * line. The synthesized system above remains a fallback if a file is missing. */
 export const AUDIO_ASSETS = {
   enabled: true,
   ambient: (id: string): string => `/audio/ambient/${encodeURIComponent(id)}.ogg`,
-  voice: (id: string, phase: IncidentAudioPhase): string =>
-    `/audio/voice/${encodeURIComponent(id)}-${encodeURIComponent(phase)}.mp3`,
+  /** The incident's own full announcement, played when it appears. */
+  incidentVoice: (id: string): string => `/audio/voice/incidents/${encodeURIComponent(id)}.mp3`,
   sfx: (kind: SoundEffectKind): string => `/audio/sfx/${encodeURIComponent(kind)}.ogg`,
+  /** Shared dispatcher line for a phase: no incident name, district or severity. */
+  genericVoice: (phase: IncidentAudioPhase): string => `/audio/voice/generic/${encodeURIComponent(phase)}.mp3`,
 } as const;
+
+/**
+ * Shared dispatcher bank: one line per phase that is true for any incident.
+ * Played whenever an incident has no recording whose every spoken detail is
+ * correct right now; the caption still carries the live name, place and severity.
+ */
+export const GENERIC_VOICE_LINES: Readonly<Record<IncidentAudioPhase, string>> = {
+  activation: 'Civic Shift dispatch. New incident reported. All units, acknowledge and stand by.',
+  escalation: 'Warning. The situation is escalating. Upgrade the response and protect residents.',
+  dispatch: 'Response unit dispatched. Proceed via the open route and confirm arrival.',
+  arrival: 'Responders on scene. Beginning assigned work.',
+  work: 'Crews are working the incident. Maintain the perimeter and report progress.',
+  containment: 'Incident contained. Continue mitigation and verify safety.',
+  resolution: 'Incident resolved. Sector clear. Units may return to service.',
+  failure: 'Warning. Conditions have deteriorated. Immediate reassessment required.',
+};
+
+/** Incidents with their own spoken announcement: the 70-incident library. */
+export type AnnouncedIncident = {
+  readonly id: string;
+  readonly title: string;
+  readonly district: string;
+  readonly summary: string;
+  readonly description: string;
+};
+
+export const ANNOUNCED_INCIDENTS: readonly AnnouncedIncident[] = INCIDENT_VISUAL_SPECS;
+const ANNOUNCED = new Map(ANNOUNCED_INCIDENTS.map((incident) => [incident.id, incident]));
+
+/**
+ * The incident's full spoken announcement: name, district, what is happening
+ * and what is needed. Severity is left out because it changes during play;
+ * the caption shows it live.
+ */
+export const incidentAnnouncementFor = (incident: AnnouncedIncident): string => {
+  const district = DISTRICT_LABELS[incident.district as keyof typeof DISTRICT_LABELS] ?? incident.district;
+  const summary = incident.summary.trim();
+  const description = incident.description.trim();
+  const body = description.startsWith(summary) ? description : `${summary} ${description}`;
+  return `Civic Shift dispatch. ${incident.title}, ${district} district. ${body} All units, acknowledge and respond.`;
+};
+
+export type VoiceClip = {
+  /** Recording to play. */
+  readonly path: string;
+  /** What that recording says. */
+  readonly spoken: string;
+  /** Caption shown while it plays. */
+  readonly caption: string;
+  readonly kind: 'incident' | 'generic';
+};
+
+/**
+ * Pick the recording for an incident event. When an incident appears, its own
+ * full announcement plays. Every later step (dispatch, arrival, work, …) uses
+ * the one shared line for that step; the caption then carries the incident's
+ * live name, place and severity.
+ */
+export const voiceClipFor = (id: string, phase: IncidentAudioPhase, context: VoiceContext): VoiceClip => {
+  const incident = ANNOUNCED.get(id);
+  if (phase === 'activation' && incident) {
+    const spoken = incidentAnnouncementFor(incident);
+    return { path: AUDIO_ASSETS.incidentVoice(id), spoken, caption: spoken, kind: 'incident' };
+  }
+  return {
+    path: AUDIO_ASSETS.genericVoice(phase),
+    spoken: GENERIC_VOICE_LINES[phase],
+    caption: voiceLineFor(id, phase, context),
+    kind: 'generic',
+  };
+};
