@@ -26,8 +26,8 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   {
     target: 'directive',
-    title: 'Cast your one vote',
-    body: 'Choose a community directive at the bottom of the mission board. One vote per day, and the winning option adds +2 units when the shift resolves. That is your whole shift: pick a mission, work its stage, vote.',
+    title: 'Cast your vote',
+    body: 'Choose a community directive at the bottom of the mission board. You can change your vote any time, and the winning option adds +2 units when the shift resolves. That is your whole shift: pick a mission, work its stage, vote.',
   },
 ];
 
