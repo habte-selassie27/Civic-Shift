@@ -1,16 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AMBIENT_LAYERS,
+  AUDIO_ASSETS,
   SOUND_MOTIFS,
   VOLUME_STEPS,
   ambientMixFor,
+  audioProfileFor,
   nextVolume,
+  voiceLineFor,
   type AmbientLayer,
   type AmbientState,
+  type IncidentAudioPhase,
   type Sound,
+  type SoundEffectKind,
+  type VoiceContext,
 } from '../shared/audio';
 
 export type { Sound } from '../shared/audio';
+
+export type AudioChannels = { ambient: number; effects: number; voice: number; music: number };
+export type Caption = { readonly id: string; readonly text: string; readonly phase: IncidentAudioPhase };
+export type IncidentAudioEvent = {
+  readonly id: string;
+  readonly phase: IncidentAudioPhase;
+  readonly tile: { readonly x: number; readonly y: number };
+  readonly context: VoiceContext;
+};
 
 type LayerNodes = {
   readonly source: AudioBufferSourceNode | OscillatorNode;
@@ -89,6 +104,133 @@ const createLayer = (
   return { source, filter, gain, modulators };
 };
 
+/** Build one original, incident-specific effect. Every sound is synthesized
+ * from oscillators/noise at runtime — no downloaded assets or licences. */
+const createEffect = (
+  ctx: AudioContext,
+  kind: SoundEffectKind,
+  peak: number,
+  seconds: number,
+  buffer: AudioBuffer,
+): (() => void) => {
+  const start = ctx.currentTime;
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + Math.min(0.12, seconds * 0.2));
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
+
+  const sources: (AudioBufferSourceNode | OscillatorNode)[] = [];
+  const modulators: OscillatorNode[] = [];
+  const connectNoise = (filterType: BiquadFilterType, cutoff: number, q?: number) => {
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.value = cutoff;
+    if (q !== undefined) filter.Q.value = q;
+    noise.connect(filter);
+    filter.connect(gain);
+    noise.start(start);
+    noise.stop(start + seconds + 0.05);
+    sources.push(noise);
+  };
+  const tone = (type: OscillatorType, frequency: number, target?: AudioParam, depth?: number) => {
+    const oscillator = ctx.createOscillator();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(frequency, start);
+    oscillator.connect(gain);
+    oscillator.start(start);
+    oscillator.stop(start + seconds + 0.05);
+    sources.push(oscillator);
+    if (target && depth !== undefined) {
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.value = 7;
+      const amount = ctx.createGain();
+      amount.gain.value = depth;
+      lfo.connect(amount);
+      amount.connect(target);
+      lfo.start(start);
+      lfo.stop(start + seconds + 0.05);
+      modulators.push(lfo);
+    }
+    return oscillator;
+  };
+
+  switch (kind) {
+    case 'waterRush': connectNoise('lowpass', 1200); break;
+    case 'spray': connectNoise('highpass', 2200); break;
+    case 'steam': connectNoise('highpass', 1500); break;
+    case 'rain': connectNoise('bandpass', 3000, 0.6); break;
+    case 'wind': connectNoise('lowpass', 480); break;
+    case 'hail': connectNoise('highpass', 4200); break;
+    case 'fireCrackle': {
+      connectNoise('bandpass', 1800, 1.2);
+      const flutter = ctx.createOscillator();
+      flutter.type = 'square';
+      flutter.frequency.value = 14;
+      const amount = ctx.createGain();
+      amount.gain.value = peak * 0.4;
+      flutter.connect(amount);
+      amount.connect(gain.gain);
+      flutter.start(start);
+      flutter.stop(start + seconds + 0.05);
+      modulators.push(flutter);
+      break;
+    }
+    case 'collapse': connectNoise('lowpass', 280); break;
+    case 'explosion': connectNoise('lowpass', 180); break;
+    case 'crowd': connectNoise('bandpass', 780, 0.8); break;
+    case 'evacuation': {
+      connectNoise('bandpass', 920, 0.8);
+      tone('sine', 620, gain.gain, peak * 0.25);
+      break;
+    }
+    case 'machinery': case 'pump': case 'engine': {
+      connectNoise('lowpass', 700);
+      tone('sawtooth', kind === 'engine' ? 90 : 130);
+      break;
+    }
+    case 'glass': {
+      tone('sine', 2200);
+      tone('triangle', 3100);
+      break;
+    }
+    case 'sparks': {
+      tone('square', 3200);
+      tone('sawtooth', 2400, gain.gain, peak * 0.3);
+      break;
+    }
+    case 'siren': {
+      const siren = tone('sawtooth', 640);
+      siren.frequency.linearRampToValueAtTime(920, start + seconds * 0.5);
+      siren.frequency.linearRampToValueAtTime(640, start + seconds);
+      break;
+    }
+    case 'radio': {
+      connectNoise('bandpass', 1900, 1.1);
+      tone('square', 7.3, gain.gain, peak * 0.45);
+      break;
+    }
+    case 'alarm': {
+      tone('square', 880);
+      tone('square', 660, gain.gain, peak * 0.3);
+      break;
+    }
+    case 'beacon': tone('sine', 1200, gain.gain, peak * 0.5); break;
+    case 'drip': tone('sine', 880, gain.gain, peak * 0.7); break;
+    case 'thunder': connectNoise('lowpass', 160); break;
+    case 'silence': break;
+  }
+
+  return () => {
+    for (const source of sources) { try { source.stop(); } catch { /* stopped */ } }
+    for (const modulator of modulators) { try { modulator.stop(); } catch { /* stopped */ } }
+    try { gain.disconnect(); } catch { /* disconnected */ }
+  };
+};
+
 /** Synthesized cues + a layered city ambience. No assets, no autoplay. */
 export const useAudio = () => {
   const [volume, setVolume] = useState(() => {
@@ -112,6 +254,20 @@ export const useAudio = () => {
     waterLevel: 16,
     activity: 0,
   });
+  const channelsRef = useRef<AudioChannels>({ ambient: 1, effects: 1, voice: 1, music: 1 });
+  const [channels, setChannelsState] = useState<AudioChannels>(channelsRef.current);
+  const [captions, setCaptions] = useState<Caption[]>([]);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [captionsEnabled, setCaptionsEnabled] = useState(true);
+  const focusRef = useRef<{ x: number; y: number } | null>(null);
+  const effectsBusRef = useRef<GainNode | null>(null);
+  const voiceBusRef = useRef<GainNode | null>(null);
+  const musicGainRef = useRef<GainNode | null>(null);
+  const bufferCacheRef = useRef<Map<string, AudioBuffer | null>>(new Map());
+  const incidentAmbientRef = useRef<{ id: string; stop: () => void; gain: GainNode } | null>(null);
+  const activeEffectsRef = useRef<Map<string, Set<() => void>>>(new Map());
+  const utterancesRef = useRef<Map<string, SpeechSynthesisUtterance>>(new Map());
+  const captionTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
     volumeRef.current = volume;
@@ -137,13 +293,40 @@ export const useAudio = () => {
       }
       layersRef.current = layers;
     }
+    if (!effectsBusRef.current) {
+      const bus = ctx.createGain();
+      bus.gain.value = channelsRef.current.effects * volumeRef.current;
+      bus.connect(ctx.destination);
+      effectsBusRef.current = bus;
+    }
+    if (!voiceBusRef.current) {
+      const bus = ctx.createGain();
+      bus.gain.value = channelsRef.current.voice * volumeRef.current;
+      bus.connect(ctx.destination);
+      voiceBusRef.current = bus;
+    }
+    if (!musicGainRef.current) {
+      const gain = ctx.createGain();
+      gain.gain.value = channelsRef.current.music * volumeRef.current * 0.07;
+      gain.connect(ctx.destination);
+      for (const frequency of [110, 164.81]) {
+        const oscillator = ctx.createOscillator();
+        oscillator.type = 'sine';
+        oscillator.frequency.value = frequency;
+        oscillator.connect(gain);
+        oscillator.start();
+      }
+      musicGainRef.current = gain;
+    }
     const currentVolume = volumeRef.current;
     const mix = ambientMixFor(desiredRef.current);
     const hidden = typeof document !== 'undefined' && document.hidden;
     for (const layer of Object.keys(AMBIENT_LAYERS) as AmbientLayer[]) {
       const nodes = layers.get(layer);
       if (!nodes) continue;
-      const target = currentVolume === 0 || hidden ? 0 : AMBIENT_LAYERS[layer].gain * mix[layer] * currentVolume;
+      const target = currentVolume === 0 || hidden
+        ? 0
+        : AMBIENT_LAYERS[layer].gain * mix[layer] * currentVolume * channelsRef.current.ambient;
       nodes.gain.gain.cancelScheduledValues(ctx.currentTime);
       nodes.gain.gain.setValueAtTime(nodes.gain.gain.value, ctx.currentTime);
       nodes.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
@@ -222,6 +405,216 @@ export const useAudio = () => {
     setAmbientTick((tick) => tick + 1);
   }, []);
 
+  /** Independent channel controls: ambient beds, one-shot effects, voices, music. */
+  const setChannels = useCallback((next: Partial<AudioChannels>) => {
+    channelsRef.current = { ...channelsRef.current, ...next };
+    setChannelsState(channelsRef.current);
+    const ctx = contextRef.current;
+    if (ctx) {
+      applyAmbient(ctx);
+      if (effectsBusRef.current) {
+        effectsBusRef.current.gain.setTargetAtTime(
+          channelsRef.current.effects * volumeRef.current, ctx.currentTime, 0.05,
+        );
+      }
+      if (voiceBusRef.current) {
+        voiceBusRef.current.gain.setTargetAtTime(
+          channelsRef.current.voice * volumeRef.current, ctx.currentTime, 0.05,
+        );
+      }
+      if (musicGainRef.current) {
+        musicGainRef.current.gain.setTargetAtTime(
+          channelsRef.current.music * volumeRef.current * 0.07, ctx.currentTime, 0.05,
+        );
+      }
+    }
+  }, [applyAmbient]);
+
+  /** Spatial attenuation: the selected incident is the loudest point in the mix. */
+  const setIncidentFocus = useCallback((tile: { x: number; y: number } | null) => {
+    focusRef.current = tile;
+  }, []);
+
+  const spatialGain = useCallback((tile: { x: number; y: number }): number => {
+    const focus = focusRef.current;
+    if (!focus) return 0.65;
+    const distance = Math.abs(focus.x - tile.x) + Math.abs(focus.y - tile.y);
+    return Math.max(0.12, 1 / (1 + distance * 0.22));
+  }, []);
+
+  const loadBuffer = useCallback(async (path: string): Promise<AudioBuffer | null> => {
+    const cached = bufferCacheRef.current.get(path);
+    if (cached !== undefined) return cached;
+    try {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(`audio ${response.status}`);
+      const bytes = await response.arrayBuffer();
+      const ctx = contextRef.current;
+      if (!ctx) return null;
+      const buffer = await ctx.decodeAudioData(bytes);
+      bufferCacheRef.current.set(path, buffer);
+      return buffer;
+    } catch {
+      bufferCacheRef.current.set(path, null);
+      return null;
+    }
+  }, []);
+
+  const playRecorded = useCallback(async (
+    path: string,
+    bus: GainNode,
+    level: number,
+    loop = false,
+    onStop?: () => void,
+  ): Promise<(() => void) | null> => {
+    const buffer = await loadBuffer(path);
+    const ctx = contextRef.current;
+    if (!buffer || !ctx) return null;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = loop;
+    const gain = ctx.createGain();
+    gain.gain.value = level;
+    source.connect(gain);
+    gain.connect(bus);
+    source.start();
+    const stop = () => {
+      try { source.stop(); } catch { /* already stopped */ }
+      try { source.disconnect(); } catch { /* disconnected */ }
+      try { gain.disconnect(); } catch { /* disconnected */ }
+      onStop?.();
+    };
+    return stop;
+  }, [loadBuffer]);
+
+  const stopIncidentAudio = useCallback((id: string) => {
+    const ambient = incidentAmbientRef.current;
+    if (ambient && ambient.id === id) {
+      ambient.stop();
+      try { ambient.gain.disconnect(); } catch { /* disconnected */ }
+      incidentAmbientRef.current = null;
+    }
+    const active = activeEffectsRef.current.get(id);
+    if (active) {
+      for (const stop of active) stop();
+      active.clear();
+      activeEffectsRef.current.delete(id);
+    }
+    const utterance = utterancesRef.current.get(id);
+    if (utterance && typeof speechSynthesis !== 'undefined') {
+      try { speechSynthesis.cancel(); } catch { /* unavailable */ }
+      utterancesRef.current.delete(id);
+    }
+    setCaptions((current) => current.filter((caption) => caption.id !== id));
+  }, []);
+
+  const speak = useCallback((id: string, text: string, phase: IncidentAudioPhase, level = 1) => {
+    if (!voiceEnabled || volumeRef.current === 0 || channelsRef.current.voice === 0) return;
+    const ctx = ensureContext();
+    if (ctx && voiceBusRef.current && AUDIO_ASSETS.enabled) {
+      void playRecorded(AUDIO_ASSETS.voice(id, phase), voiceBusRef.current, level).then((stop) => {
+        if (!stop) return;
+        const set = activeEffectsRef.current.get(id) ?? new Set<() => void>();
+        set.add(stop);
+        activeEffectsRef.current.set(id, set);
+        window.setTimeout(() => {
+          set.delete(stop);
+          if (set.size === 0) activeEffectsRef.current.delete(id);
+        }, 12000);
+      });
+    } else if (typeof speechSynthesis !== 'undefined') {
+      try {
+        speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'en-US';
+        utterance.rate = 1;
+        utterance.pitch = 1;
+        utterance.volume = channelsRef.current.voice * volumeRef.current;
+        utterance.onend = () => utterancesRef.current.delete(id);
+        utterance.onerror = () => utterancesRef.current.delete(id);
+        utterancesRef.current.set(id, utterance);
+        speechSynthesis.speak(utterance);
+      } catch {
+        // TTS is decorative; captions still deliver the message.
+      }
+    }
+    if (captionsEnabled) {
+      const entry: Caption = { id, text, phase };
+      const timer = window.setTimeout(() => {
+        setCaptions((current) => current.filter((caption) => caption !== entry));
+      }, 7000);
+      captionTimersRef.current.push(timer);
+      setCaptions((current) => [...current.filter((caption) => caption.id !== id), entry].slice(-3));
+    }
+  }, [voiceEnabled, captionsEnabled, ensureContext, playRecorded]);
+
+  /** Main event entry point: sound effects + voice + caption for one incident phase. */
+  const playIncidentAudio = useCallback((event: IncidentAudioEvent) => {
+    const { id, phase, tile, context } = event;
+    if (phase === 'resolution' || phase === 'failure') stopIncidentAudio(id);
+    if (volumeRef.current === 0 || document.hidden) {
+      if (phase === 'resolution' || phase === 'failure') return;
+    }
+    const profile = audioProfileFor(id);
+    const ctx = ensureContext();
+    const level = spatialGain(tile);
+    if (ctx && !document.hidden) {
+      if (!noiseRef.current) noiseRef.current = noiseBuffer(ctx);
+      const set = activeEffectsRef.current.get(id) ?? new Set<() => void>();
+      // Cap concurrent layers so a busy city never becomes chaotic.
+      const top = [...profile.effects].sort((a, b) => b.gain - a.gain).slice(0, 3);
+      for (const spec of top) {
+        if (set.size >= 6) break;
+        if (AUDIO_ASSETS.enabled && effectsBusRef.current) {
+          void playRecorded(AUDIO_ASSETS.sfx(spec.kind), effectsBusRef.current, spec.gain * level).then((stop) => {
+            if (!stop) return;
+            set.add(stop);
+            activeEffectsRef.current.set(id, set);
+            window.setTimeout(() => {
+              set.delete(stop);
+              if (set.size === 0) activeEffectsRef.current.delete(id);
+            }, 12000);
+          });
+        } else {
+          const stop = createEffect(
+            ctx, spec.kind, spec.gain * level, spec.seconds, noiseRef.current,
+          );
+          set.add(stop);
+          window.setTimeout(() => { set.delete(stop); if (set.size === 0) activeEffectsRef.current.delete(id); }, spec.seconds * 1000 + 80);
+        }
+      }
+      activeEffectsRef.current.set(id, set);
+
+      // A distinct recorded ambient bed follows the incident while it is active.
+      if (AUDIO_ASSETS.enabled && (phase === 'activation' || phase === 'dispatch' || phase === 'arrival')) {
+        const ambient = incidentAmbientRef.current;
+        if (ambient && ambient.id !== id) {
+          ambient.stop();
+          try { ambient.gain.disconnect(); } catch { /* disconnected */ }
+          incidentAmbientRef.current = null;
+        }
+        if (!incidentAmbientRef.current) {
+          const ambientGain = ctx.createGain();
+          ambientGain.gain.value = channelsRef.current.ambient * volumeRef.current * level * 0.5;
+          ambientGain.connect(ctx.destination);
+          void playRecorded(AUDIO_ASSETS.ambient(id), ambientGain, 1, true).then((stop) => {
+            if (!stop) {
+              try { ambientGain.disconnect(); } catch { /* disconnected */ }
+              return;
+            }
+            incidentAmbientRef.current = { id, stop, gain: ambientGain };
+            // Keep a stop handle even when the source is not exposed.
+            const set = activeEffectsRef.current.get(id) ?? new Set<() => void>();
+            set.add(stop);
+            activeEffectsRef.current.set(id, set);
+          });
+        }
+      }
+    }
+    const line = voiceLineFor(id, phase, context);
+    speak(id, line, phase, level);
+  }, [ensureContext, spatialGain, speak, stopIncidentAudio, playRecorded]);
+
   useEffect(() => {
     const ctx = contextRef.current;
     if (ctx) applyAmbient(ctx);
@@ -260,6 +653,22 @@ export const useAudio = () => {
   }, [play, ambientTick]);
 
   useEffect(() => () => {
+    for (const timer of captionTimersRef.current) window.clearTimeout(timer);
+    captionTimersRef.current = [];
+    for (const active of activeEffectsRef.current.values()) {
+      for (const stop of active) stop();
+    }
+    activeEffectsRef.current.clear();
+    const ambient = incidentAmbientRef.current;
+    if (ambient) {
+      ambient.stop();
+      try { ambient.gain.disconnect(); } catch { /* disconnected */ }
+      incidentAmbientRef.current = null;
+    }
+    if (typeof speechSynthesis !== 'undefined') {
+      try { speechSynthesis.cancel(); } catch { /* unavailable */ }
+    }
+    utterancesRef.current.clear();
     const layers = layersRef.current;
     if (layers) {
       for (const nodes of layers.values()) {
@@ -321,5 +730,15 @@ export const useAudio = () => {
     cycleVolume,
     play,
     setAmbient,
+    channels,
+    setChannels,
+    captions,
+    voiceEnabled,
+    setVoiceEnabled,
+    captionsEnabled,
+    setCaptionsEnabled,
+    setIncidentFocus,
+    playIncidentAudio,
+    stopIncidentAudio,
   };
 };
