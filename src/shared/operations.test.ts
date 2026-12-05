@@ -10,12 +10,13 @@ import {
   evolutionLevelFor,
   incidentEscalationFor,
   missionCapacityFor,
+  missionForIncident,
   resolveCycle,
   validateOperation,
 } from './engine';
 import { DEPOT, findRoute } from './routing';
 import { CITY } from './city';
-import { SCENARIO_BY_ID } from './scenarios';
+import { EVOLUTION_POOL, SCENARIO_BY_ID } from './scenarios';
 import type { GameSnapshot, OperationInput, TrustedIdentity } from './types';
 
 const NOW = new Date('2026-11-27T12:00:00.000Z');
@@ -333,6 +334,11 @@ describe('mission operations', () => {
       history: [],
       achievements: [],
     };
+    // Repairs spend kits, and one player's fair share is 3 a day: two
+    // commanders share the six-step ladder.
+    snapshot.town.resources.kit = 10;
+    snapshot.players['t2_ops2'] = { ...snapshot.players['t2_ops']!, playerKey: 't2_ops2', username: 'deputy' };
+    const DEPUTY = { playerKey: 't2_ops2', username: 'deputy' };
     const stages: string[] = [];
     for (let i = 0; i < 6; i += 1) {
       const result = applyOperation(
@@ -346,7 +352,7 @@ describe('mission operations', () => {
           buildingId: target.id,
           idempotencyKey: `ladder-${i}`,
         },
-        IDENTITY,
+        i < 4 ? IDENTITY : DEPUTY,
         NOW,
       );
       expect(result.ok).toBe(true);
@@ -415,17 +421,33 @@ describe('mission operations', () => {
     expect(again).toEqual({ ok: false, error: 'ACTION_LIMIT_REACHED' });
   });
 
-  it('evolves incidents mid-cycle and spawns a secondary incident', () => {
+  it('evolves incidents mid-cycle without adding incidents', () => {
     const base = snapshotFor();
     const later = new Date(NOW.getTime() + 11 * 60_000);
     expect(evolutionLevelFor(base.town.cycle, later)).toBe(1);
     const evolved = evolveCity(base, later);
     expect(evolved.changed).toBe(true);
     expect(evolved.snapshot.town.evolutionLevel).toBe(1);
-    expect(evolved.snapshot.town.extraIncidents.length).toBe(1);
+    // A shift is exactly its ten incidents, however long it runs.
+    expect(evolved.snapshot.town.extraIncidents).toHaveLength(0);
+    expect(evolved.snapshot.town.missions).toHaveLength(base.town.missions.length);
+    const end = evolveCity(evolved.snapshot, new Date(NOW.getTime() + 40 * 60_000)).snapshot;
+    expect(end.town.extraIncidents).toHaveLength(0);
+    expect(end.town.missions).toHaveLength(base.town.missions.length);
     expect(evolved.snapshot.town.missions.some((mission) => mission.evolution > 0)).toBe(true);
     expect(evolved.snapshot.town.evolutionLog.length).toBeGreaterThan(0);
     expect(evolveCity(evolved.snapshot, later).changed).toBe(false);
+  });
+
+  it('clears a secondary incident an older build added, if nobody worked on it', () => {
+    const base = snapshotFor();
+    const stray = EVOLUTION_POOL[0]!;
+    base.town.extraIncidents.push(stray);
+    base.town.missions.push(missionForIncident(stray));
+    const cleaned = evolveCity(base, NOW);
+    expect(cleaned.changed).toBe(true);
+    expect(cleaned.snapshot.town.extraIncidents).toHaveLength(0);
+    expect(cleaned.snapshot.town.missions.some((mission) => mission.incidentId === stray.id)).toBe(false);
   });
 
   it('hardens only incidents nobody has engaged', () => {
@@ -551,6 +573,8 @@ describe('mission operations', () => {
 
   it('charges the shared pool for support dispatches too, not just deploy', () => {
     let snapshot = snapshotFor();
+    // An urgent incident may use the whole pool, reserve included.
+    snapshot.town.missions[0]!.evolution = 1;
     const inspect = operation(snapshot, 'inspect', 'charge-inspect');
     if (!inspect.ok) throw new Error(inspect.error);
     snapshot = inspect.value;
@@ -559,21 +583,37 @@ describe('mission operations', () => {
     snapshot = deploy.value;
     expect(snapshot.town.resources.team).toBe(3);
 
-    const rescue = operation(snapshot, 'rescue', 'charge-rescue');
+    // Support operations send a real crew.
+    const rescueUnit = snapshot.town.vehicles.find((v) => v.type === 'rescue' && v.available)!;
+    const rescue = applyOperation(snapshot, {
+      cycleId: snapshot.town.cycle.id,
+      missionId: snapshot.town.missions[0]!.id,
+      action: 'rescue',
+      effort: 2,
+      doctrine: 'rescue',
+      idempotencyKey: 'charge-rescue',
+      vehicleId: rescueUnit.id,
+      // A second responder: one player's fair share of teams is 3 a day.
+    }, { playerKey: 't2_ops_b', username: 'second' }, NOW);
     if (!rescue.ok) throw new Error(rescue.error);
     snapshot = rescue.value;
     expect(snapshot.town.resources.team).toBe(1);
 
     snapshot.players['t2_ops']!.actionPoints = 1;
+    // Mission 0 is already covered by crews on the way (more would be waste);
+    // an urgent mission that still needs crews shows the empty pool.
+    const needy = snapshot.town.missions.find((m) => m.id !== snapshot.town.missions[0]!.id && m.incidentId !== snapshot.town.missions[0]!.incidentId && SCENARIO_BY_ID.get('first-response')!.incidents.find((i) => i.id === m.incidentId)?.resource === 'team')!;
+    needy.evolution = 1;
     const blocked = validateOperation(
       snapshot,
       {
         cycleId: snapshot.town.cycle.id,
-        missionId: snapshot.town.missions[0]!.id,
+        missionId: needy.id,
         action: 'rescue',
         effort: 2,
         doctrine: 'rescue',
         idempotencyKey: 'charge-blocked',
+        vehicleId: snapshot.town.vehicles.find((v) => v.type === 'rescue' && v.available)!.id,
       },
       IDENTITY,
       NOW,
