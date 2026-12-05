@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { GameView, ViewIncident } from '../../shared/api';
-import { DISTRICT_LABELS, RESOURCE_SHORT, SEVERITY_LABEL } from '../../shared/constants';
+import { DISTRICT_LABELS, RESOURCE_LABELS, RESOURCE_SHORT, SEVERITY_LABEL } from '../../shared/constants';
 import { CITY, DISTRICTS } from '../../shared/city';
-import { DOCTRINE_LABELS, ROLE_TOOL_LABELS, missionUnitType } from '../../shared/types';
+import { crewOnScene } from '../../shared/engine';
+import { checkPoolSpend, maxFairAmount, type PoolSpend } from '../../shared/poolRules';
+import { crewById } from '../../shared/crews';
+import { formatRushTime } from '../../shared/rush';
+import { divisionById } from '../../shared/season';
+import { DOCTRINE_LABELS, ROLE_TOOL_LABELS, missionUnitType, supportUnitType } from '../../shared/types';
 import type { DispatchDoctrine, Mission } from '../../shared/types';
 
 const STAGE_LABELS = {
@@ -12,8 +17,9 @@ const STAGE_LABELS = {
   repair: 'Repair the damage',
 } as const;
 
+/** Index of the current step, 0–3; a fixed incident has completed all four (4). */
 const stageIndex = (mission: Mission): number =>
-  mission.stage === 'locate' ? 0 : mission.stage === 'deploy' ? 1 : mission.stage === 'stabilize' ? 2 : 3;
+  mission.completed ? 4 : mission.stage === 'locate' ? 0 : mission.stage === 'deploy' ? 1 : mission.stage === 'stabilize' ? 2 : 3;
 
 const formatClock = (ms: number): string => {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -48,17 +54,23 @@ export const TopBar = ({
   onPanel,
   muted,
   onToggleMute,
+  onEnableSound,
   volume = 0.7,
   onIncreaseVolume,
   onDecreaseVolume,
   onQaReset,
   resetting = false,
   compact = false,
+  onRush,
+  onLeaveRush,
 }: {
+  readonly onRush?: () => void;
+  readonly onLeaveRush?: () => void;
   readonly view: GameView;
-  readonly onPanel: (panel: 'report' | 'history' | 'standings' | 'help' | null) => void;
+  readonly onPanel: (panel: 'report' | 'history' | 'standings' | 'crews' | 'season' | 'help' | null) => void;
   readonly muted: boolean;
   readonly onToggleMute: () => void;
+  readonly onEnableSound?: () => void;
   readonly volume?: number;
   readonly onIncreaseVolume?: () => void;
   readonly onDecreaseVolume?: () => void;
@@ -79,6 +91,20 @@ export const TopBar = ({
       <span className="hud-stat" title="Incidents resolved or contained today">Shift <b>{view.missions.filter((mission) => mission.completed).length}/{view.missions.length}</b></span>
       <span className="hud-stat">Daily <b>{view.player.dailyScore ?? 0}</b> pts</span>
       {view.myRank != null && <span className="hud-stat" title="Your position on today's validated leaderboard">Rank <b>#{view.myRank}</b></span>}
+      {view.season && (
+        <span className="hud-stat" title={`Weekly season: ${view.season.points} banked + ${view.season.today} today`}>
+          {divisionById(view.season.division).emoji} <b>{divisionById(view.season.division).name}</b> {view.season.points + view.season.today} pts
+        </span>
+      )}
+      {view.crews?.mine && (() => {
+        const crew = crewById(view.crews.mine);
+        const place = view.crews.standings.findIndex((item) => item.id === crew.id) + 1;
+        return (
+          <span className="hud-stat hud-stat--crew" style={{ borderColor: crew.color }} title={`${crew.name}: your points also count for your crew`}>
+            {crew.emoji} <b>{crew.name}</b> #{place}
+          </span>
+        );
+      })()}
       <span className="hud-stat">AP <b>{view.player.actionPoints >= 99 ? '∞' : `${view.player.actionPoints}/${view.player.role === 'Emergency Commander' ? 4 : 3}`}</b></span>
       {view.unlimitedActions && <span className="pill pill--open" title="QA installation: daily quotas are disabled for testing">QA · unlimited</span>}
       <span className="hud-stat">Lv <b>{view.player.level}</b> {view.player.role}</span>
@@ -109,7 +135,12 @@ export const TopBar = ({
         </span>
       )}
       <div className="hud-audio" role="group" aria-label="Sound controls">
-        <button className="btn btn--small" onClick={onToggleMute} aria-label={muted ? 'Unmute sounds' : 'Mute sounds'} title={muted ? 'Unmute city sounds' : 'Mute city sounds'}>
+        <button
+          className="btn btn--small"
+          onClick={muted && onEnableSound ? onEnableSound : onToggleMute}
+          aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
+          title={muted ? 'Turn city sound on' : 'Mute city sounds'}
+        >
           {muted ? '🔇' : '🔊'}
         </button>
         <button
@@ -149,6 +180,29 @@ export const TopBar = ({
           <button className="btn btn--small" onClick={() => onPanel('report')}>Report</button>
           <button className="btn btn--small" onClick={() => onPanel('history')}>History</button>
           <button className="btn btn--small" onClick={() => onPanel('standings')}>Standings</button>
+          {view.season && (
+            <button className="btn btn--small" onClick={() => onPanel('season')} title="Weekly season and divisions">
+              {divisionById(view.season.division).emoji} Season
+            </button>
+          )}
+          {view.rush ? (
+            onLeaveRush && <button className="btn btn--small" onClick={onLeaveRush}>← Back to city</button>
+          ) : (
+            <>
+              <button className={`btn btn--small${view.crews && !view.crews.mine ? ' btn--primary' : ''}`} onClick={() => onPanel('crews')}>
+                {view.crews?.mine ? `${crewById(view.crews.mine).emoji} Crews` : 'Join a crew'}
+              </button>
+              {onRush && (
+                <button
+                  className="btn btn--small btn--rush"
+                  title="Your own copy of today's 10 incidents, 30 minutes, ranked against everyone"
+                  onClick={onRush}
+                >
+                  ⏱ Daily Rush{view.rushSummary?.rank ? ` · #${view.rushSummary.rank}` : ''}
+                </button>
+              )}
+            </>
+          )}
           <button className="btn btn--small" onClick={() => onPanel('help')}>Help</button>
         </>
       )}
@@ -219,11 +273,20 @@ export const MissionBoard = ({
               </span>
               <span className={`sev-${incident.severity}`}>{SEVERITY_LABEL[incident.severity]}</span>
             </span>
-            <span className="mission-card__stage">{STAGE_LABELS[mission.stage]}</span>
-            <span className="mission-card__objective">
-              {mission.objectives.find((objective) => !objective.completed)?.label ??
-                'All objectives complete'}
-            </span>
+            {mission.completed ? (
+              <>
+                <span className="mission-card__stage mission-card__stage--fixed">✓ Fixed</span>
+                <span className="mission-card__objective">Crews have fixed this incident</span>
+              </>
+            ) : (
+              <>
+                <span className="mission-card__stage">{STAGE_LABELS[mission.stage]}</span>
+                <span className="mission-card__objective">
+                  {mission.objectives.find((objective) => !objective.completed)?.label ??
+                    'All objectives complete'}
+                </span>
+              </>
+            )}
             <span className="mission-steps" aria-hidden="true">
               {[0, 1, 2, 3].map((step) => (
                 <span key={step} className={step <= index ? 'is-done' : ''} />
@@ -239,7 +302,7 @@ export const MissionBoard = ({
     </div>
     <div className="hud-directive" data-tutorial="directive">
       <strong>Community directive</strong>
-      <p className="card__hint">The winner adds +2 effective units at resolution. One vote per player.</p>
+      <p className="card__hint">The winner adds +2 effective units at resolution. Change your vote any time.</p>
       <div className="directive-mini">
         {view.directives.options.map((option) => (
           <button
@@ -248,8 +311,7 @@ export const MissionBoard = ({
             disabled={
               busy ||
               view.status !== 'open' ||
-              !view.player.signedIn ||
-              (!view.unlimitedActions && view.directives.myVote !== null)
+              !view.player.signedIn
             }
             onClick={() => onVote(option.id)}
             title={option.description}
@@ -474,13 +536,45 @@ export const ActionBar = ({
   useEffect(() => { setAdvanced(false); }, [mission?.id]);
   const ap = view.player.actionPoints;
   const incident = mission ? view.incidents.find((i) => i.id === mission.incidentId) : null;
-  const available = incident ? view.resources[incident.resource] : 0;
+  // The same fair-use rules the server enforces (shared/poolRules.ts), so the
+  // bar only offers sends that will be accepted and says why others are not.
+  // QA installs skip the shared pool, as the server does.
+  const spendFor = (amount: number): PoolSpend | null => incident && view.pool ? {
+    resource: incident.resource,
+    amount,
+    available: view.resources[incident.resource],
+    start: view.pool.start,
+    spentByPlayer: view.pool.spentByMe[incident.resource],
+    outstanding: incident.outstanding ?? null,
+    priority: incident.priority ?? false,
+  } : null;
+  const fairMax = (() => {
+    if (!incident) return 0;
+    if (view.unlimitedActions) return 3;
+    const base = spendFor(1);
+    return base ? maxFairAmount(base) : Math.min(3, view.resources[incident.resource]);
+  })();
+  const available = fairMax;
+  const poolReason = ((): string => {
+    if (!incident) return 'Not enough capacity in the shared pool.';
+    const label = RESOURCE_LABELS[incident.resource].toLowerCase();
+    const units = (n: number) => `${n} ${label}${n === 1 ? '' : 's'}`;
+    const pick = fairMax > 0 ? ` Pick ${fairMax}u.` : '';
+    const spend = spendFor(effort);
+    const error = spend ? checkPoolSpend(spend) : 'INSUFFICIENT_RESOURCES';
+    switch (error) {
+      case 'INCIDENT_FULLY_COMMITTED': return 'Crews on the way already cover this incident. Pick another one.';
+      case 'NEED_EXCEEDED': return `This incident only needs ${incident.outstanding ?? 0} more unit${incident.outstanding === 1 ? '' : 's'}: sending more would be wasted.${pick}`;
+      case 'POOL_SHARE_USED': return `You have used ${view.pool!.spentByMe[incident.resource]} of your ${units(view.pool!.share[incident.resource])} for today. The rest is for other responders.${pick}`;
+      case 'RESERVE_PROTECTED': return `The last ${units(view.pool!.reserve[incident.resource])} are held for High and Critical incidents.${pick}`;
+      default: return view.resources[incident.resource] > 0
+        ? `Only ${units(view.resources[incident.resource])} left in the shared pool.${pick}`
+        : `No ${label}s left in the shared pool. They come back with tomorrow's shift.`;
+    }
+  })();
+  const poolShort = poolReason;
   const arrivedUnit = mission
-    ? view.units.some(
-        (unit) =>
-          unit.missionId === mission.id &&
-          Date.parse(unit.etaAt) <= Date.parse(view.serverNow),
-      )
+    ? crewOnScene(view, mission.id, mission.incidentId, Date.parse(view.serverNow))
     : false;
   const requiredType = incident ? missionUnitType(incident.category) : null;
   const compatibleUnit = requiredType
@@ -495,6 +589,13 @@ export const ActionBar = ({
       : incident && ['infrastructure', 'weather'].includes(incident.category)
         ? 'fortify'
         : 'restore';
+  // Support operations send a real crew of the type that action needs.
+  const supportType = incident && (supportAction === 'rescue' || supportAction === 'fortify' || supportAction === 'restore')
+    ? supportUnitType(supportAction, incident.category)
+    : requiredType;
+  const supportUnit = supportType
+    ? view.vehicles.some((vehicle) => vehicle.available && vehicle.status === 'available' && vehicle.type === supportType)
+    : false;
 
   const next: {
     readonly action:
@@ -509,7 +610,7 @@ export const ActionBar = ({
     readonly disabled: boolean;
     readonly reason: string;
   } | null =
-    preview || !mission
+    preview || !mission || mission.completed
       ? null
       : mission.stage === 'locate'
         ? { action: 'inspect' as const, label: '1. Inspect the problem', disabled: ap < 1 || busy, reason: 'No action points left today.' }
@@ -518,7 +619,7 @@ export const ActionBar = ({
               action: 'deploy' as const,
               label: '2. Send a response unit',
               disabled: ap < 1 || effort > available || !compatibleUnit || busy,
-              reason: !compatibleUnit ? 'No matching unit is available right now.' : effort > available ? 'Not enough capacity in the shared pool.' : 'No action points left today.',
+              reason: !compatibleUnit ? 'No matching unit is available right now.' : effort > available ? poolShort : 'No action points left today.',
             }
           : mission.stage === 'stabilize'
             ? arrivedUnit
@@ -526,15 +627,24 @@ export const ActionBar = ({
               : {
                   action: supportAction,
                   label: '3. Reinforce the response',
-                  disabled: ap < 1 || effort > available || !compatibleUnit || busy,
-                  reason: !compatibleUnit ? 'No matching unit is available right now.' : 'Not enough capacity in the shared pool.',
+                  disabled: ap < 1 || effort > available || !supportUnit || busy,
+                  reason: !supportUnit ? 'No matching unit is available right now.' : effort > available ? poolShort : 'No action points left today.',
                 }
-            : {
-                action: 'repair' as const,
-                label: '4. Repair the damage',
-                disabled: ap < 1 || view.resources.kit < 1 || busy,
-                reason: view.resources.kit < 1 ? 'No repair kits left.' : 'No action points left today.',
-              };
+            : arrivedUnit
+              ? {
+                  action: 'repair' as const,
+                  label: '4. Repair the damage',
+                  // QA installs skip the kit cost, as the server does.
+                  disabled: ap < 1 || (view.resources.kit < 1 && !view.unlimitedActions) || busy,
+                  reason: view.resources.kit < 1 && !view.unlimitedActions ? 'No repair kits left.' : 'No action points left today.',
+                }
+              : {
+                  // Repairs need responders on scene: send a crew first.
+                  action: supportAction,
+                  label: '4. Send a repair crew',
+                  disabled: ap < 1 || effort > available || !supportUnit || busy,
+                  reason: !supportUnit ? 'No matching unit is available right now.' : effort > available ? poolShort : 'No action points left today.',
+                };
 
   return (
     <footer className="hud-actionbar" aria-label="Action bar" data-tutorial="actionbar">
@@ -543,7 +653,9 @@ export const ActionBar = ({
         <span>
           {preview
             ? 'Preview mode · exit preview to take action'
-            : mission
+            : mission?.completed
+              ? 'Fixed · all 4 steps complete'
+              : mission
               ? `Step ${stageIndex(mission) + 1} of 4 · ${STAGE_LABELS[mission.stage]}`
               : 'You only need to help with one incident.'}
         </span>
@@ -556,8 +668,9 @@ export const ActionBar = ({
           disabled={preview !== null || !next || next.disabled}
           onClick={() => next && onAction(next.action)}
         >
-          {preview ? 'Preview only' : busy ? 'Working…' : next ? next.label : 'Select an operation'}
+          {preview ? 'Preview only' : mission?.completed ? '✓ Incident fixed' : busy ? 'Working…' : next ? next.label : 'Select an operation'}
         </button>
+        {!preview && mission?.completed && <span className="hud-guidance__reason">Pick another incident on the left.</span>}
         {!preview && next?.disabled && !busy && <span className="hud-guidance__reason">{next.reason}</span>}
         <div className="mission-steps hud-guidance__steps" aria-hidden="true">
           {[0, 1, 2, 3].map((step) => (
@@ -596,6 +709,13 @@ export const ActionBar = ({
                 </button>
               ))}
             </div>
+            {incident && view.pool && !view.unlimitedActions && (
+              <span className="hud-actionbar__share" title="Fair use of the shared pool: each responder's share, and a reserve for High and Critical incidents.">
+                Your {RESOURCE_SHORT[incident.resource]} today {view.pool.spentByMe[incident.resource]}/{view.pool.share[incident.resource]}
+                {' · '}needs {incident.outstanding ?? incident.demand} more
+                {view.pool.reserve[incident.resource] > 0 && ` · reserve ${view.pool.reserve[incident.resource]}${incident.priority ? ' (usable)' : ''}`}
+              </span>
+            )}
             <button
               className="btn btn--small"
               disabled={busy || !selectedVehicleId}
@@ -616,5 +736,52 @@ export const ActionBar = ({
       </div>
       )}
     </footer>
+  );
+};
+
+/** Daily Rush race banner: time left, score, fixes and place, then the result. */
+export const RushBanner = ({ view }: { readonly view: GameView }) => {
+  const rush = view.rush;
+  const [, setTick] = useState(0);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((tick) => tick + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!rush) return null;
+  // Server time, kept in step with the client clock since the last refresh.
+  const offset = Date.parse(view.serverNow) - Date.now();
+  const left = Math.max(0, Date.parse(rush.endsAt) - (Date.now() + offset));
+  const result = rush.result;
+  const total = view.missions.length;
+  const finished = result.finished || left === 0;
+  const share = `CIVIC SHIFT Daily Rush ${result.cycleId}: ${result.fixed}/${total} fixed${result.allFixed ? ` in ${formatRushTime(result.timeMs)}` : ''} · ${result.score} pts${rush.rank ? ` · #${rush.rank} of ${rush.entrants}` : ''} 🚒`;
+  return (
+    <section className={`rush-banner${finished ? ' is-finished' : ''}${left < 60_000 && !finished ? ' is-urgent' : ''}`} aria-live="polite">
+      <b className="rush-banner__title">⏱ DAILY RUSH</b>
+      {finished ? (
+        <>
+          <span className="rush-banner__result">
+            {result.allFixed ? `All ${total} fixed in ${formatRushTime(result.timeMs)}` : `Time up · ${result.fixed}/${total} fixed`}
+            {' · '}<b>{result.score} pts</b> · {result.used} units used
+            {rush.rank ? <> · <b>#{rush.rank}</b> of {rush.entrants}</> : null}
+          </span>
+          <button
+            className="btn btn--small"
+            onClick={() => {
+              void navigator.clipboard?.writeText(share).then(() => setCopied(true)).catch(() => undefined);
+            }}
+          >
+            {copied ? 'Copied ✓' : 'Copy result'}
+          </button>
+        </>
+      ) : (
+        <span className="rush-banner__live">
+          <span className="rush-banner__clock tabular">{formatRushTime(left)}</span> left
+          {' · '}<b>{result.score}</b> pts · <b>{result.fixed}/{total}</b> fixed · {result.used} units
+          {rush.rank ? <> · <b>#{rush.rank}</b> of {rush.entrants}</> : null}
+        </span>
+      )}
+    </section>
   );
 };
