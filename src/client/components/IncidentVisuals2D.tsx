@@ -13,7 +13,7 @@ import { DISTRICT_LABELS, TILE_HEIGHT, TILE_WIDTH } from '../../shared/constants
 import { hashString } from '../../shared/daily';
 import { tilePolygon, tileToScreen } from '../../shared/iso';
 import type { ViewIncident } from '../../shared/api';
-import type { ResponseScene } from '../../shared/world/response';
+import { responseStatusText, type ResponseScene } from '../../shared/world/response';
 import {
   BESPOKE_INCIDENT_KINDS,
   INCIDENT_PRESETS,
@@ -354,25 +354,6 @@ const Cones = ({ x, y }: { readonly x: number; readonly y: number }) => (
     <line x1={x - 14} y1={y + 1} x2={x + 14} y2={y + 1} stroke="#f2a65a" strokeWidth="0.8" strokeDasharray="3 2" className="incident-blink" />
   </g>
 );
-
-const EmergencyVehicles = ({ x, y, nowMs }: { readonly x: number; readonly y: number; readonly nowMs: number }) => {
-  const blink = Math.floor(nowMs / 260) % 2 === 0;
-  return (
-    <g style={{ pointerEvents: 'none' }}>
-      {[{ dx: -20, dy: 9, angle: -12 }, { dx: 21, dy: 12, angle: 14 }].map((pose, index) => (
-        <g key={index} transform={`translate(${x + pose.dx} ${y + pose.dy}) rotate(${pose.angle})`}>
-          <rect x="-10" y="-4.5" width="20" height="9" rx="2" fill="#b23c38" stroke="#742824" strokeWidth="0.7" />
-          <rect x="3" y="-4.5" width="6" height="9" fill="#e8e2d2" />
-          <rect x="-6" y="-3.5" width="4" height="7" fill="#dfe8ea" opacity="0.8" />
-          {[-6, 6].map((offset) => <circle key={offset} cx={offset} cy={5} r="2" fill="#20282e" stroke="#59656d" strokeWidth="0.5" />)}
-          <rect x="-2" y="-6" width="4" height="2" fill={blink ? '#7bb7e8' : '#2f3c44'} className="incident-flash" />
-          <rect x="2" y="-6" width="4" height="2" fill={blink ? '#f07878' : '#2f3c44'} className="incident-flash" />
-        </g>
-      ))}
-      <path d={`M ${x - 12} ${y + 7} Q ${x - 2} ${y + 2} ${x} ${y - 2}`} fill="none" stroke="#dfe8ea" strokeWidth="0.8" opacity="0.75" />
-    </g>
-  );
-};
 
 const SootAndWindows = ({ x, y, height, glow = true }: {
   readonly x: number;
@@ -1166,7 +1147,8 @@ const HazardRing = ({ x, y }: { readonly x: number; readonly y: number }) => (
 const ResponseVisuals2D = ({ scenes }: { readonly scenes: readonly ResponseScene[] }) => (
   <g className="response-visuals" style={{ pointerEvents: 'none' }}>
     {scenes.map((scene) => {
-      if (scene.phase === 'idle') return null;
+      // Fixed incidents leave the map; nothing is drawn for them.
+      if (scene.phase === 'idle' || scene.phase === 'resolved') return null;
       const screen = tileToScreen(scene.tile.x, scene.tile.y);
       const startX = screen.x - 64;
       const startY = screen.y + 34;
@@ -1177,17 +1159,19 @@ const ResponseVisuals2D = ({ scenes }: { readonly scenes: readonly ResponseScene
       const walking = scene.crewProgress;
       const crewX = vx + (screen.x - 6 - vx) * walking;
       const crewY = vy + (screen.y - 4 - vy) * walking;
-      const resolved = scene.phase === 'resolved';
       const waterOpacity = Math.max(0, 0.5 * (1 - scene.waterProgress));
       return (
         <g key={scene.incidentId}>
-          {scene.vehicleProgress > 0 && scene.vehicleProgress < 1 && (
-            <g transform={`translate(${vx} ${vy})`}>
-              <rect x="-9" y="-4.5" width="18" height="9" rx="2" fill="#eaf2f4" stroke="#9aa8b1" strokeWidth="0.6" />
-              <rect x="-1" y="-3" width="2" height="6" fill="#ff5d5d" />
-              <rect x="-3" y="-0.5" width="6" height="1.5" fill="#ff5d5d" />
-              <rect x="-1.5" y="-6" width="3" height="1.5" fill="#f2a65a" className="incident-flash" />
-              {[-5, 5].map((offset) => <circle key={offset} cx={offset} cy="4.5" r="1.7" fill="#20282e" />)}
+          {/* Real fleet vehicles drive the roads on the map itself; this layer shows the fix. */}
+          {(scene.crews.length > 0 || scene.fix > 0) && (
+            <g transform={`translate(${screen.x - 22} ${screen.y + 22})`}>
+              <rect x="0" y="0" width="44" height="4" rx="2" fill="#10202a" opacity="0.8" />
+              <rect x="0" y="0" width={44 * scene.fix} height="4" rx="2" fill={scene.fix > 0.6 ? '#b6d66a' : '#f2a65a'} />
+              {responseStatusText(scene) && (
+                <text x="22" y="13" textAnchor="middle" fontSize="6.5" fill="#e9f1f4" stroke="#0b141b" strokeWidth="1.6" paintOrder="stroke">
+                  {responseStatusText(scene)}
+                </text>
+              )}
             </g>
           )}
           {scene.phase === 'staged' && (
@@ -1196,7 +1180,7 @@ const ResponseVisuals2D = ({ scenes }: { readonly scenes: readonly ResponseScene
               <rect x={screen.x - 12} y={screen.y + 8} width="24" height="2" fill="#d8cbb0" />
             </g>
           )}
-          {scene.crewProgress > 0 && !resolved && (
+          {scene.crewProgress > 0 && (
             <g>
               <circle cx={crewX} cy={crewY - 5} r="1.7" fill="#ffd98a" />
               <line x1={crewX} y1={crewY - 3.5} x2={crewX} y2={crewY + 2} stroke="#eaf2f4" strokeWidth="1.5" />
@@ -1221,13 +1205,6 @@ const ResponseVisuals2D = ({ scenes }: { readonly scenes: readonly ResponseScene
           )}
           {waterOpacity > 0 && (
             <ellipse cx={screen.x} cy={screen.y + 3} rx={HW * 0.8} ry={HH * 0.6} fill="#3f97c2" opacity={waterOpacity} className="flood-overlay" />
-          )}
-          {resolved && (
-            <g>
-              <circle cx={screen.x} cy={screen.y - 18} r="8" fill="#69c99a" opacity="0.25" />
-              <path d={`M ${screen.x - 4} ${screen.y - 18} l 3 3 l 5 -6`} fill="none" stroke="#69c99a" strokeWidth="2" />
-              <rect x={screen.x - 10} y={screen.y + 8} width="20" height="2" fill="#d8cbb0" opacity="0.8" />
-            </g>
           )}
         </g>
       );
@@ -1394,7 +1371,6 @@ export const IncidentVisuals2D = (props: Props) => (
               ))}
               <DenseSmoke x={screen.x + 3} y={screen.y - height - 2} nowMs={props.nowMs} windDirection={props.windDirection} />
               <Cones x={screen.x} y={screen.y + 14} />
-              <EmergencyVehicles x={screen.x} y={screen.y + 16} nowMs={props.nowMs} />
             </g>
           );
 
@@ -1410,7 +1386,6 @@ export const IncidentVisuals2D = (props: Props) => (
               <DenseSmoke x={screen.x + 2} y={screen.y - height - 3} nowMs={props.nowMs} windDirection={props.windDirection} />
               <Crowd x={screen.x + 18} y={screen.y + 6} count={6} nowMs={props.nowMs} alarm />
               <Cones x={screen.x} y={screen.y + 13} />
-              <EmergencyVehicles x={screen.x + 3} y={screen.y + 15} nowMs={props.nowMs} />
             </g>
           );
 
@@ -1447,7 +1422,6 @@ export const IncidentVisuals2D = (props: Props) => (
               <Flames x={screen.x} y={screen.y - 2} scale={0.9} count={5} nowMs={props.nowMs} />
               <Debris x={screen.x + 6} y={screen.y + 4} count={6} spread={10} color="#4a4139" dust />
               <DenseSmoke x={screen.x + 2} y={screen.y - height - 3} nowMs={props.nowMs} windDirection={props.windDirection} />
-              <EmergencyVehicles x={screen.x} y={screen.y + 16} nowMs={props.nowMs} />
               <Cones x={screen.x} y={screen.y + 12} />
             </g>
           );
@@ -1470,7 +1444,6 @@ export const IncidentVisuals2D = (props: Props) => (
               <Debris x={screen.x} y={screen.y + 4} count={10} spread={13} color="#8a6a3c" dust />
               <DenseSmoke x={screen.x + 2} y={screen.y - 15} nowMs={props.nowMs} windDirection={props.windDirection} />
               <Crowd x={screen.x + 20} y={screen.y + 6} count={6} nowMs={props.nowMs} alarm />
-              <EmergencyVehicles x={screen.x} y={screen.y + 17} nowMs={props.nowMs} />
               <Cones x={screen.x} y={screen.y + 13} />
             </g>
           );
@@ -1517,7 +1490,6 @@ export const IncidentVisuals2D = (props: Props) => (
               <rect x={screen.x - 9} y={screen.y + 2} width="18" height="5" rx="1" fill="#eaf2f4" stroke="#9aa8b1" strokeWidth="0.5" />
               <text x={screen.x} y={screen.y + 6} fill="#b23c38" fontSize="4" textAnchor="middle">EVAC</text>
               <Crowd x={screen.x + 19} y={screen.y + 6} count={7} nowMs={props.nowMs} alarm />
-              <EmergencyVehicles x={screen.x} y={screen.y + 17} nowMs={props.nowMs} />
               <Cones x={screen.x} y={screen.y + 13} />
             </g>
           );
