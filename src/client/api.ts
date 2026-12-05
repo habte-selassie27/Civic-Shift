@@ -1,3 +1,4 @@
+import type { CrewId } from '../shared/crews';
 import type {
   ApiResult,
   GameView,
@@ -19,9 +20,9 @@ const readResult = async (response: Response): Promise<ApiResult<GameView>> => {
   };
 };
 
-export const fetchState = async (): Promise<ApiResult<GameView>> => {
+export const fetchState = async (path = '/api/state'): Promise<ApiResult<GameView>> => {
   try {
-    const response = await fetch('/api/state', { headers: { Accept: 'application/json' } });
+    const response = await fetch(path, { headers: { Accept: 'application/json' } });
     return await readResult(response);
   } catch {
     return {
@@ -52,16 +53,32 @@ const post = async (path: string, payload: unknown): Promise<ApiResult<GameView>
 export const postVote = (request: VoteRequest): Promise<ApiResult<GameView>> =>
   post('/api/vote', request);
 
+export const postCrew = (crew: CrewId): Promise<ApiResult<GameView>> =>
+  post('/api/crew', { crew });
+
+export const postCrewFlair = (enabled: boolean): Promise<ApiResult<GameView>> =>
+  post('/api/crew-flair', { enabled });
+
+/** Daily Rush: your private, timed copy of today's incidents. */
+export const fetchRush = (): Promise<ApiResult<GameView>> => fetchState('/api/rush/state');
+export const postRushStart = (): Promise<ApiResult<GameView>> => post('/api/rush/start', {});
+export const postRushOperation = (request: OperationRequest): Promise<ApiResult<GameView>> =>
+  post('/api/rush/operation', request);
+
 export const postOperation = (request: OperationRequest): Promise<ApiResult<GameView>> =>
   post('/api/operation', request);
 
 export const postHeartbeat = (missionId: string | null): Promise<ApiResult<GameView>> =>
   post('/api/heartbeat', { missionId });
 
+/** QA-only: add (or remove) a library incident as a repairable town target. */
+export const postQaPinIncident = (number: number, remove = false): Promise<ApiResult<GameView>> =>
+  post('/api/qa-pin-incident', { number, remove });
+
 /** Moderator/direct QA reset. Returns true when the shared state was cleared. */
 export const postQaReset = async (): Promise<boolean> => {
   try {
-    const response = await fetch('/internal/qa-reset', {
+    const response = await fetch('/api/qa-reset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: '{}',
