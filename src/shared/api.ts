@@ -1,7 +1,12 @@
+import type { CrewId } from './crews';
+import type { DivisionId, SeasonRecord } from './season';
 import type { EngineError } from './engine';
 import type { EnvironmentView } from './world/environment';
 import type {
   BuildingState,
+  RushInfo,
+  RushResult,
+  ScoreEventKind,
   CityUnit,
   DistrictCivilianState,
   Vehicle,
@@ -46,6 +51,10 @@ export type ViewIncident = {
   readonly consequence: string;
   readonly accessibleLabel: string;
   readonly requires: string | null;
+  /** Units still needed after landed work and crews on the way (fair-use need cap). */
+  readonly outstanding?: number;
+  /** High/Critical or hardened: may draw on the emergency reserve. */
+  readonly priority?: boolean;
   /** Total capacity counted for the HUD: landed + en-route. */
   readonly committed: number;
   /** Capacity already on the ground: completed mission work plus arrived crews. */
@@ -69,6 +78,10 @@ export type PlayerView = {
   readonly actionPoints: number;
   readonly roleToolCycle: string | null;
   readonly flairAwarded: boolean;
+  /** Opted in to showing their crew on their Reddit flair. */
+  readonly crewFlair?: boolean;
+  /** What crew flair would show right now (null without a crew). */
+  readonly crewFlairPreview?: string | null;
   readonly streak: number;
   readonly bestStreak: number;
   readonly completed: number;
@@ -118,8 +131,23 @@ export type GameView = {
   readonly milestones: readonly string[];
   readonly history: readonly CycleSummary[];
   readonly myRank?: number | null;
+  /** True while the shift is scoring live; false shows the last final standings. */
+  readonly leaderboardLive?: boolean;
+  readonly crews?: CrewsView;
+  /** Weekly season and divisions (see shared/season.ts). */
+  readonly season?: SeasonView;
+  /** City view: today's Daily Rush at a glance. */
+  readonly rushSummary?: { readonly entrants: number; readonly mine: RushResult | null; readonly rank: number | null };
+  /** Present only in a Daily Rush view: your private timed run. */
+  readonly rush?: (RushInfo & {
+    readonly result: RushResult;
+    /** Your place among today's rush entrants (null before you score). */
+    readonly rank: number | null;
+    readonly entrants: number;
+  }) | null;
   readonly leaderboard: readonly {
     readonly username: string;
+    readonly crew?: CrewId | null;
     readonly score: number;
     readonly resolved?: number;
     readonly responseMs?: number;
@@ -129,10 +157,23 @@ export type GameView = {
     readonly dispatches: number;
     readonly committed: ResourcePool;
     readonly activity: readonly ActivityEntry[];
+    /** Today's newest server-confirmed points, newest first. */
+    readonly scoreFeed?: readonly ScoreFeedEntry[];
   };
   readonly resolutionAt: string;
   /** QA installations allow unlimited actions for repeated testing. */
   readonly unlimitedActions: boolean;
+  /** Fair use of the shared pool (see shared/poolRules.ts). */
+  readonly pool?: {
+    /** Today's starting pool. */
+    readonly start: ResourcePool;
+    /** Held back for High and Critical incidents. */
+    readonly reserve: ResourcePool;
+    /** The most one player may spend of each resource today. */
+    readonly share: ResourcePool;
+    /** What you have spent today. */
+    readonly spentByMe: ResourcePool;
+  };
   /** Derived, deterministic living-world state (river, weather, time of day). */
   readonly environment: EnvironmentView;
   readonly simulationVersion: string;
@@ -145,6 +186,58 @@ export type DispatchRequest = {
   readonly effort: number;
   readonly doctrine: DispatchDoctrine;
   readonly idempotencyKey: string;
+};
+
+export type SeasonView = {
+  readonly id: string;
+  readonly endsAt: string;
+  readonly division: DivisionId;
+  /** Banked season points (finished days). */
+  readonly points: number;
+  /** Today's live points, added when the day is decided. */
+  readonly today: number;
+  readonly promoteAt: number | null;
+  readonly keepAt: number | null;
+  /** Your place in your division this season (null before you score). */
+  readonly rank: number | null;
+  readonly standings: readonly { readonly username: string; readonly points: number; readonly crew?: CrewId | null }[];
+  readonly divisionSizes: Readonly<Record<DivisionId, number>>;
+  readonly shieldAvailable: boolean;
+  readonly history: readonly SeasonRecord[];
+};
+
+export type CrewsView = {
+  /** True while today's points are coming in; false shows the last final day. */
+  readonly live: boolean;
+  /** Your crew, or null before you pick one. */
+  readonly mine: CrewId | null;
+  /** Which crews you may join right now (balancing and once-a-day switching). */
+  readonly canJoin: Readonly<Record<CrewId, boolean>>;
+  /** The crew that needs members most. */
+  readonly suggested: CrewId;
+  /** You already changed today or have scored today. */
+  readonly switchLocked: boolean;
+  readonly standings: readonly {
+    readonly id: CrewId;
+    readonly score: number;
+    /** Active members (played in the last week). */
+    readonly members: number;
+    /** Days won in the last 30. */
+    readonly wins: number;
+    /** Open to new members (balancing). */
+    readonly open: boolean;
+  }[];
+  readonly lastWinner: { readonly cycleId: string; readonly crew: CrewId | null } | null;
+};
+
+export type ScoreFeedEntry = {
+  readonly id: string;
+  readonly username: string;
+  readonly crew?: CrewId | null;
+  readonly text: string;
+  readonly kind: ScoreEventKind;
+  readonly points: number;
+  readonly at: string;
 };
 
 export type ActivityEntry = {
