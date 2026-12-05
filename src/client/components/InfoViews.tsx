@@ -1,3 +1,6 @@
+import { LIVE_POINTS } from '../../shared/liveScore';
+import { CREW_BALANCE_SLACK, crewById, type CrewId } from '../../shared/crews';
+import { DIVISIONS, divisionById } from '../../shared/season';
 import type { GameView } from '../../shared/api';
 import { gradeLabel } from '../../shared/api';
 import { RESOURCE_LABELS } from '../../shared/constants';
@@ -51,9 +54,14 @@ export const HistoryView = ({ view }: { readonly view: GameView }) => (
 
 export const StandingsView = ({ view }: { readonly view: GameView }) => (
   <section className="card">
-    <div className="card__head"><h2>Daily leaderboard</h2><span className="card__hint">UTC daily challenge · top 10</span></div>
+    <div className="card__head">
+      <h2>{view.rush ? 'Daily Rush leaderboard' : 'Daily leaderboard'}</h2>
+      {view.leaderboardLive
+        ? <span className="live-dot" aria-label="Live">LIVE</span>
+        : <span className="card__hint">{view.leaderboard.length > 0 ? 'Last final standings · top 10' : 'Top 10'}</span>}
+    </div>
     {view.leaderboard.length === 0 ? (
-      <p className="empty">No validated daily scores yet. Resolve incidents to enter the standings.</p>
+      <p className="empty">No points yet today. Get a crew on scene first to score.</p>
     ) : (
       <table className="table">
         <thead><tr><th>#</th><th>Responder</th><th>Score</th><th>Resolved</th><th>Time</th></tr></thead>
@@ -61,7 +69,7 @@ export const StandingsView = ({ view }: { readonly view: GameView }) => (
           {view.leaderboard.map((entry, index) => (
             <tr key={`${entry.username}-${index}`}>
               <td className="tabular">{index + 1}</td>
-              <td>{entry.username}{entry.username === view.player.username ? ' (you)' : ''}</td>
+              <td>{crewTag(entry.crew)}{entry.username}{entry.username === view.player.username ? ' (you)' : ''}</td>
               <td className="tabular">{entry.score}</td>
               <td className="tabular">{entry.resolved ?? 0}/10</td>
               <td className="tabular">{Math.round((entry.responseMs ?? 0) / 60000)}m</td>
@@ -70,8 +78,28 @@ export const StandingsView = ({ view }: { readonly view: GameView }) => (
         </tbody>
       </table>
     )}
+    {(view.community.scoreFeed?.length ?? 0) > 0 && (
+      <>
+        <h3 className="standings__feed-title">Recent points</h3>
+        <ul className="activity-list">
+          {view.community.scoreFeed!.map((entry) => (
+            <li className="activity-item" key={entry.id}>
+              <span className="activity-item__pulse" aria-hidden="true" />
+              <span className="activity-item__body">
+                <strong>+{entry.points}</strong> {crewTag(entry.crew)}u/{entry.username}{entry.username === view.player.username ? ' (you)' : ''}
+                <span className="activity-item__detail"> · {entry.text}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </>
+    )}
     <p className="card__hint" style={{ marginTop: 12 }}>
-      Scores are calculated on the server at UTC rollover. Ties break on incidents resolved, then response time.
+      Points are confirmed by the server as crews work: first crew on scene +{LIVE_POINTS.firstOnScene},
+      each work unit that counts +{LIVE_POINTS.perWorkUnit}, finishing the fix +{LIVE_POINTS.fixed},
+      High or Critical fixed before it escalates +{LIVE_POINTS.beforeEscalation}. Crews sent after an
+      incident is fixed earn nothing. At the UTC rollover each incident's outcome adds its final points.
+      Ties break on incidents fixed, then time.
     </p>
   </section>
 );
@@ -97,3 +125,183 @@ export const HelpView = ({ onReplayTutorial }: { readonly onReplayTutorial: () =
     </p>
   </section>
 );
+
+const crewTag = (crew: CrewId | null | undefined) => (crew ? `${crewById(crew).emoji} ` : '');
+
+/** Crew competition: standings, your crew, and joining with balancing explained. */
+export const CrewsPanel = ({
+  view,
+  busy,
+  onJoin,
+  onFlair,
+}: {
+  readonly view: GameView;
+  readonly busy: boolean;
+  readonly onJoin: (crew: CrewId) => void;
+  readonly onFlair?: (enabled: boolean) => void;
+}) => {
+  const crews = view.crews;
+  if (!crews) return <section className="card"><p className="empty">Crews are loading.</p></section>;
+  const mine = crews.mine ? crewById(crews.mine) : null;
+  const suggested = crewById(crews.suggested);
+  const last = crews.lastWinner;
+  return (
+    <section className="card crews-card">
+      <div className="card__head">
+        <h2>Crew standings</h2>
+        {crews.live
+          ? <span className="live-dot" aria-label="Live">LIVE</span>
+          : <span className="card__hint">{last ? `Final for ${last.cycleId}` : 'No points yet today'}</span>}
+      </div>
+      {mine ? (
+        <p className="crews-card__mine" style={{ borderColor: mine.color }}>
+          You are in the <b>{mine.emoji} {mine.name}</b>. Every point you earn also counts for your crew.
+          {crews.switchLocked ? ' You can switch crew tomorrow, before you score.' : ' You can switch once today, before you score.'}
+        </p>
+      ) : (
+        <div className="crews-card__join">
+          <p>Pick a crew. Your points count for you and for your crew; the top crew wins the day.</p>
+          {crews.canJoin[suggested.id] && (
+            <button className="btn btn--primary" disabled={busy} onClick={() => onJoin(suggested.id)}>
+              Join the crew that needs you: {suggested.emoji} {suggested.name}
+            </button>
+          )}
+        </div>
+      )}
+      <ol className="crews-list">
+        {crews.standings.map((standing, index) => {
+          const crew = crewById(standing.id);
+          const isMine = crews.mine === standing.id;
+          const top = crews.standings[0]!.score;
+          return (
+            <li key={crew.id} className={`crews-list__item${isMine ? ' is-mine' : ''}`} style={{ borderLeftColor: crew.color }}>
+              <span className="crews-list__place">#{index + 1}</span>
+              <span className="crews-list__name">
+                <b>{crew.emoji} {crew.name}</b>
+                <small>{crew.motto} · {standing.members} active · {standing.wins} day{standing.wins === 1 ? '' : 's'} won</small>
+                <span className="crews-list__bar" aria-hidden="true">
+                  <span style={{ width: `${top > 0 ? Math.round((standing.score / top) * 100) : 0}%`, background: crew.color }} />
+                </span>
+              </span>
+              <span className="crews-list__score tabular">{standing.score} pts</span>
+              {!isMine && (
+                <button
+                  className="btn btn--small"
+                  disabled={busy || !crews.canJoin[crew.id]}
+                  title={crews.canJoin[crew.id] ? `Join the ${crew.name}` : !standing.open ? `Full for now: it has ${CREW_BALANCE_SLACK} or more members than the smallest crew.` : 'You can change crew once a day, and only before you score.'}
+                  onClick={() => onJoin(crew.id)}
+                >
+                  {!standing.open && crews.canJoin[crew.id] === false ? 'Full' : mine ? 'Switch' : 'Join'}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {last?.crew && (
+        <p className="card__hint">Last finished day: <b>{crewById(last.crew).emoji} {crewById(last.crew).name}</b> won.</p>
+      )}
+      {mine && onFlair && view.player.signedIn && (
+        <div className="crews-card__flair">
+          <div>
+            <b>Crew flair on Reddit</b>
+            <small>
+              {view.player.crewFlair ? 'Showing' : 'Would show'}: <span className="crews-card__flair-chip" style={{ background: mine.color }}>{view.player.crewFlairPreview ?? `${mine.emoji} ${mine.name}`}</span>
+              <br />When your crew wins a day and you scored, it gets a 🏆 until the next day is decided.
+              {' '}It replaces your current flair in this subreddit; turning it off removes only what the game set.
+            </small>
+          </div>
+          <button className={`btn btn--small${view.player.crewFlair ? '' : ' btn--primary'}`} aria-pressed={view.player.crewFlair ?? false} disabled={busy} onClick={() => onFlair(!view.player.crewFlair)}>
+            {view.player.crewFlair ? 'Turn off' : 'Show my crew'}
+          </button>
+        </div>
+      )}
+      <p className="card__hint" style={{ marginTop: 10 }}>
+        Fair play: a crew closes to new members while it has {CREW_BALANCE_SLACK} or more active members than the smallest crew.
+        You may change crew once a day and only before you score, so points never move sides. Ties win nothing.
+      </p>
+    </section>
+  );
+};
+
+const OUTCOME_LABEL = { promoted: '▲ Promoted', stayed: '● Stayed', demoted: '▼ Dropped' } as const;
+
+/** Weekly season: division, progress to the next target, standings and history. */
+export const SeasonPanel = ({ view }: { readonly view: GameView }) => {
+  const season = view.season;
+  if (!season) return <section className="card"><p className="empty">The season is loading.</p></section>;
+  const division = divisionById(season.division);
+  const total = season.points + season.today;
+  const target = season.promoteAt;
+  const progress = target ? Math.min(100, Math.round((total / target) * 100)) : 100;
+  const keepMark = target && season.keepAt ? Math.round((season.keepAt / target) * 100) : null;
+  const msLeft = Math.max(0, Date.parse(season.endsAt) - Date.parse(view.serverNow));
+  const daysLeft = Math.ceil(msLeft / 86_400_000);
+  return (
+    <section className="card season-card">
+      <div className="card__head">
+        <h2>{division.emoji} {division.name} division</h2>
+        <span className="card__hint">Season ends in {daysLeft} day{daysLeft === 1 ? '' : 's'} · Monday 00:00 UTC</span>
+      </div>
+      <p className="season-card__points">
+        <b>{total}</b> season points
+        {season.today > 0 && <small> ({season.points} banked + {season.today} today, added when the day is decided)</small>}
+        {season.rank && <small> · #{season.rank} in {division.name}</small>}
+      </p>
+      <div className="season-progress" aria-label="Progress to promotion">
+        <span className="season-progress__fill" style={{ width: `${progress}%` }} />
+        {keepMark !== null && <span className="season-progress__keep" style={{ left: `${keepMark}%` }} title={`Stay in ${division.name}: ${season.keepAt} pts`} />}
+      </div>
+      <p className="card__hint">
+        {target ? `${Math.max(0, target - total)} more to reach ${DIVISIONS[DIVISIONS.findIndex((d) => d.id === division.id) + 1]!.name} (${target}).` : 'Top division: hold your place.'}
+        {season.keepAt ? ` Score at least ${season.keepAt} to stay in ${division.name}.` : ' You cannot drop from Bronze.'}
+      </p>
+      <p className="season-card__shield">
+        {season.shieldAvailable
+          ? '🛡 Streak shield ready: the first single missed day this season will not break your streak.'
+          : '🛡 Streak shield used this season.'}
+      </p>
+      {season.standings.length > 0 && (
+        <table className="table">
+          <thead><tr><th>#</th><th>{division.name} responder</th><th>Points</th></tr></thead>
+          <tbody>
+            {season.standings.map((entry, index) => (
+              <tr key={`${entry.username}-${index}`}>
+                <td className="tabular">{index + 1}</td>
+                <td>{entry.crew ? `${crewById(entry.crew).emoji} ` : ''}{entry.username}{entry.username === view.player.username ? ' (you)' : ''}</td>
+                <td className="tabular">{entry.points}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <ul className="season-divisions">
+        {DIVISIONS.map((item) => (
+          <li key={item.id} className={item.id === division.id ? 'is-mine' : ''}>
+            {item.emoji} {item.name} <small>{season.divisionSizes[item.id]} active</small>
+            <small>{item.promoteAt ? `up at ${item.promoteAt}` : 'top'}{item.keepAt ? ` · stay ${item.keepAt}` : ''}</small>
+          </li>
+        ))}
+      </ul>
+      {season.history.length > 0 && (
+        <>
+          <h3 className="standings__feed-title">Past seasons</h3>
+          <ul className="activity-list">
+            {season.history.map((record) => (
+              <li className="activity-item" key={record.seasonId}>
+                <span className="activity-item__body">
+                  Week of {record.seasonId}: <b>{record.points} pts</b> in {divisionById(record.division).name}
+                  <span className="activity-item__detail"> · {OUTCOME_LABEL[record.outcome]}{record.outcome !== 'stayed' ? ` to ${divisionById(record.next).name}` : ''}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="card__hint" style={{ marginTop: 10 }}>
+        A season is one UTC week. Each day's final city score and your Daily Rush score count. Targets are fixed, so
+        everyone can see what they need; if you were away, your result is settled when you next play, and you drop at most one division.
+      </p>
+    </section>
+  );
+};
