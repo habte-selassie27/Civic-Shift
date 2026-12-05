@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DispatchDoctrine, StructureCondition } from '../shared/types';
 import { missionUnitType } from '../shared/types';
 import { DISTRICTS, districtCenter } from '../shared/city';
+import { DISTRICT_LABELS } from '../shared/constants';
 import { useGame } from './useGame';
+import { postQaReset } from './api';
 import { useAudio } from './useAudio';
 import { useQuality } from './useQuality';
 import type { PerfSample } from './components/City3D';
@@ -37,6 +39,65 @@ export const App = () => {
       activity: incidentPressure,
     });
   }, [view?.environment.weather, view?.environment.timeOfDay, view?.environment.waterLevel, incidentPressure, audio.setAmbient]);
+
+  // Incident audio lifecycle: activation, escalation, dispatch, arrival, work,
+  // containment, resolution and failure are all driven by authoritative state.
+  const audioStateRef = useRef<Map<string, {
+    stage: string;
+    work: number;
+    completed: boolean;
+    escalation: number;
+    arrived: boolean;
+  }>>(new Map());
+
+  useEffect(() => {
+    if (!view) return;
+    const seen = audioStateRef.current;
+    const escalation = view.escalationLevel;
+    for (const incident of view.incidents) {
+      const mission = view.missions.find((item) => item.incidentId === incident.id);
+      const arrived = incident.landedCapacity > 0;
+      const work = (mission?.workUnits ?? 0) + (mission?.repairUnits ?? 0);
+      const previous = seen.get(incident.id);
+      const context = {
+        title: incident.title,
+        district: DISTRICT_LABELS[incident.district] ?? incident.district,
+        tile: incident.tile,
+        severity: incident.severity,
+      };
+      const emit = (phase: 'activation' | 'escalation' | 'dispatch' | 'arrival' | 'work' | 'containment' | 'resolution' | 'failure') => {
+        audio.playIncidentAudio({ id: incident.id, phase, tile: incident.tile, context });
+      };
+      if (!previous) {
+        emit('activation');
+      } else {
+        if (escalation > previous.escalation && !mission?.completed) emit('escalation');
+        if (mission && mission.stage !== previous.stage) {
+          if (mission.stage === 'deploy') emit('dispatch');
+          else if (mission.stage === 'stabilize') emit('work');
+          else if (mission.stage === 'repair') emit('containment');
+        }
+        if (arrived && !previous.arrived) emit('arrival');
+        if (work > previous.work && mission?.stage === 'stabilize') emit('work');
+        if (mission?.completed && !previous.completed) emit('resolution');
+        else if (escalation >= 3 && !mission?.completed && !previous.completed) emit('failure');
+      }
+      seen.set(incident.id, {
+        stage: mission?.stage ?? 'locate',
+        work,
+        completed: mission?.completed ?? false,
+        escalation,
+        arrived,
+      });
+    }
+    for (const id of seen.keys()) {
+      if (!view.incidents.some((incident) => incident.id === id)) {
+        audio.stopIncidentAudio(id);
+        seen.delete(id);
+      }
+    }
+  }, [view, audio.playIncidentAudio, audio.stopIncidentAudio]);
+
   const quality = useQuality();
   const [perf, setPerf] = useState<PerfSample | null>(null);
   const [showPerf, setShowPerf] = useState(false);
@@ -49,6 +110,14 @@ export const App = () => {
   const [cameraLocked, setCameraLocked] = useState(false);
   const [missionId, setMissionId] = useState<string | null>(null);
   const [incidentId, setIncidentId] = useState<string | null>(null);
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  useEffect(() => {
+    const incident = view?.incidents.find((item) => item.id === incidentId);
+    audio.setIncidentFocus(incident?.tile ?? null);
+  }, [incidentId, view?.incidents, audio.setIncidentFocus]);
+
   const [buildingId, setBuildingId] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ x: number; y: number } | null>(null);
   const [focusedDistrict, setFocusedDistrict] = useState<string | null>(null);
@@ -217,6 +286,28 @@ export const App = () => {
     setFocusedDistrict(null);
     setFocus({ x: 10, y: 10 });
   };
+
+  const resetGame = async () => {
+    setResetting(true);
+    const ok = await postQaReset();
+    if (!ok) {
+      setNotice({ kind: 'error', text: 'QA reset failed. Check the server logs.' });
+      setResetting(false);
+      return;
+    }
+    setPreviewIncident(null);
+    setResponseDemoOn(false);
+    setMissionId(null);
+    setIncidentId(null);
+    setBuildingId(null);
+    setRoadKey(null);
+    setUnitId(null);
+    audioStateRef.current.clear();
+    await load();
+    setNotice({ kind: 'success', text: 'QA: fresh shift loaded. Ten new incidents are ready.' });
+    setResetting(false);
+  };
+
   const isoMap = (
     <IsoMap
       incidents={displayIncidents}
@@ -356,6 +447,15 @@ export const App = () => {
                 <button className="btn btn--small" aria-label="Rotate city right" title="Rotate right 45°" onClick={() => cameraControls.current?.rotateRight()}>↻</button>
                 <button className="btn btn--small" aria-label="Zoom in" title="Zoom in" onClick={() => cameraControls.current?.zoomIn()}>+</button>
                 <button className="btn btn--small" aria-label="Zoom out" title="Zoom out" onClick={() => cameraControls.current?.zoomOut()}>−</button>
+                <button className="btn btn--small" aria-pressed={audioPanelOpen} onClick={() => setAudioPanelOpen((value) => !value)}>Audio</button>
+                <button
+                  className="btn btn--small"
+                  title="Clear today's shared state and load a fresh 10-incident shift"
+                  disabled={resetting}
+                  onClick={() => { void resetGame(); }}
+                >
+                  {resetting ? 'Resetting…' : 'QA reset'}
+                </button>
                 <button className="btn btn--small" onClick={() => { if (incidentId) cameraControls.current?.focusIncident(incidentId); }}>Focus incident</button>
                 <button className="btn btn--small" onClick={() => setFocusMode((value) => !value)} aria-pressed={focusMode}>
                   {focusMode ? 'Exit focus' : 'Focus city'}
@@ -367,12 +467,12 @@ export const App = () => {
                   onChange={(event) => {
                     const value = event.target.value;
                     if (value === 'response') {
-      setResponseDemoOn(true);
-      setPreviewIncident(null);
-    } else {
-      setResponseDemoOn(false);
-      setPreviewIncident(value === '' ? null : Number(value));
-    }
+                      setResponseDemoOn(true);
+                      setPreviewIncident(null);
+                    } else {
+                      setResponseDemoOn(false);
+                      setPreviewIncident(value === '' ? null : Number(value));
+                    }
                   }}
                 >
                   <option value="">Preview incident</option>
@@ -491,6 +591,40 @@ export const App = () => {
       )}
 
       {tutorialOpen && <FirstRunTutorial onDone={() => setTutorialOpen(false)} />}
+
+      {audioPanelOpen && (
+        <section className="audio-panel" aria-label="Audio settings">
+          <div className="card__head"><h2>Audio</h2><button className="btn btn--small" onClick={() => setAudioPanelOpen(false)}>Close</button></div>
+          <p className="card__hint">Original synthesized soundscapes and browser voice announcements. Captions mirror every line.</p>
+          {(['ambient', 'effects', 'voice', 'music'] as const).map((channel) => (
+            <label className="audio-row" key={channel}>
+              <span>{channel.charAt(0).toUpperCase()}{channel.slice(1)}</span>
+              <input
+                type="range" min={0} max={1} step={0.1}
+                value={audio.channels[channel]}
+                onChange={(event) => audio.setChannels({ [channel]: Number(event.target.value) })}
+              />
+              <b>{Math.round(audio.channels[channel] * 100)}%</b>
+            </label>
+          ))}
+          <div className="audio-toggles">
+            <button className="btn btn--small" aria-pressed={audio.voiceEnabled} onClick={() => audio.setVoiceEnabled(!audio.voiceEnabled)}>
+              Voice {audio.voiceEnabled ? 'on' : 'off'}
+            </button>
+            <button className="btn btn--small" aria-pressed={audio.captionsEnabled} onClick={() => audio.setCaptionsEnabled(!audio.captionsEnabled)}>
+              Captions {audio.captionsEnabled ? 'on' : 'off'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {audio.captions.length > 0 && (
+        <div className="audio-captions" aria-live="polite">
+          {audio.captions.map((caption) => (
+            <p key={`${caption.id}-${caption.phase}`}><b>{caption.phase.toUpperCase()}</b> {caption.text}</p>
+          ))}
+        </div>
+      )}
 
       {notice && (
         <div className={`toast${notice.kind === 'error' ? ' error-box' : ''}`} role={notice.kind === 'error' ? 'alert' : 'status'} onClick={() => setNotice(null)}>
