@@ -14,6 +14,7 @@ import { findPath, nearestRoadNode, nodeIdFor, type RoadGraph, type GridPoint } 
 import { CITY_GRAPH } from './road-graph';
 import { effectiveBlockedRoadKeys } from './environment';
 import { WORK_DURATION_MS, vehiclePoseAt } from './vehicles';
+import { scoreArrival, scoreWork } from '../liveScore';
 
 /**
  * Response pacing. Every crew sent to an incident works FULL_FIX_MS on scene
@@ -334,6 +335,8 @@ export const applyVehicleWork = (
 
   const effort = Math.max(1, vehicle.units);
   const action = vehicle.action ?? 'rescue';
+  const progressBefore = mission.workUnits + mission.repairUnits;
+  const wasCompleted = mission.completed;
 
   // Mission progression.
   mission.workUnits += effort;
@@ -402,7 +405,10 @@ export const applyVehicleWork = (
   const runtime = mission.runtimeSeverity ?? incident?.severity;
   mission.runtimeSeverity = reduceSeverity(runtime);
 
-  void atMs;
+  // Live credit for the crew's owner, confirmed here on the server timeline.
+  if (incident) {
+    scoreWork(town, vehicle.ownerKey, incident, mission, progressBefore, wasCompleted, vehicle.operationId ?? `${vehicle.id}@${atMs}`, atMs);
+  }
 
 };
 
@@ -576,6 +582,15 @@ export const settleVehicles = (
         continue;
       }
       // Arrived. Enter working phase; consequences fire when work ends.
+      if (vehicle.incidentId) {
+        const arrivedAt =
+          scenario.incidents.find((item) => item.id === vehicle.incidentId)
+          ?? town.extraIncidents.find((item) => item.id === vehicle.incidentId);
+        if (arrivedAt) {
+          const mission = town.missions.find((item) => item.incidentId === arrivedAt.id);
+          scoreArrival(town, vehicle.ownerKey, arrivedAt, mission, travelEnd);
+        }
+      }
       const destNode = graph.nodes.find((n) => n.id === vehicle.destinationNodeId);
       const arrivedPosition: GridPoint = destNode ? { x: destNode.x, y: destNode.y } : (vehicle.destination ?? vehicle.position);
       const workStartMs = travelEnd;
