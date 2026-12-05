@@ -1,3 +1,5 @@
+import { isDivisionId } from './season';
+import { isCrewId } from './crews';
 import { RESOURCE_TYPES } from './constants';
 import { CITY } from './city';
 import { tileKey } from './iso';
@@ -253,6 +255,8 @@ export const parseTownState = (raw: unknown): TownState | null => {
   if (!isInt(normalized['evolutionLevel'])) normalized['evolutionLevel'] = 0;
   if (!Array.isArray(normalized['evolutionLog'])) normalized['evolutionLog'] = [];
   if (!Array.isArray(normalized['extraIncidents'])) normalized['extraIncidents'] = [];
+  if (!Array.isArray(normalized['scoreEvents'])) normalized['scoreEvents'] = [];
+  if (!Array.isArray(normalized['crewHistory'])) normalized['crewHistory'] = [];
   if (!('challenge' in normalized)) normalized['challenge'] = null;
   for (const rawMission of normalized['missions'] as Record<string, unknown>[]) {
     if (rawMission['constructionStage'] === undefined) rawMission['constructionStage'] = 'planning';
@@ -280,6 +284,16 @@ export const parsePlayerRecord = (raw: unknown): PlayerRecord | null => {
   if (!('cycleIdForShift' in normalized)) normalized['cycleIdForShift'] = null;
   if (!('shiftStartedAt' in normalized)) normalized['shiftStartedAt'] = null;
   if (typeof normalized['role'] !== 'string') normalized['role'] = 'Responder';
+  if (!isCrewId(normalized['crew'])) normalized['crew'] = null;
+  if (typeof normalized['crewJoinedCycle'] !== 'string') normalized['crewJoinedCycle'] = null;
+  if (typeof normalized['crewChangedCycle'] !== 'string') normalized['crewChangedCycle'] = null;
+  if (typeof normalized['crewFlair'] !== 'boolean') normalized['crewFlair'] = false;
+  if (typeof normalized['crewFlairText'] !== 'string') normalized['crewFlairText'] = null;
+  if (!isDivisionId(normalized['division'])) normalized['division'] = 'bronze';
+  if (typeof normalized['seasonId'] !== 'string') normalized['seasonId'] = null;
+  if (!isInt(normalized['seasonPoints'])) normalized['seasonPoints'] = 0;
+  if (!Array.isArray(normalized['seasonHistory'])) normalized['seasonHistory'] = [];
+  if (typeof normalized['shieldUsedSeason'] !== 'string') normalized['shieldUsedSeason'] = null;
   return normalized as unknown as PlayerRecord;
 };
 
