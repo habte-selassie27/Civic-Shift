@@ -58,7 +58,7 @@ export const responseSceneFor = (
     };
   }
   const startedAt = mission.startedAt ?? null;
-  const demand = Math.max(1, mission.workUnits + mission.repairUnits + 1);
+  const demand = Math.max(2, mission.workUnits + mission.repairUnits + 1);
   const work = clamp01((mission.workUnits + mission.repairUnits) / demand);
   const repair = clamp01(mission.repairUnits / Math.max(1, demand / 2));
 
@@ -79,7 +79,9 @@ export const responseSceneFor = (
       break;
     case 'deploy':
       phase = 'enroute';
-      progress = phaseProgress(nowMs, startedAt, 9000);
+      progress = mission.inProgress
+        ? phaseProgress(nowMs, startedAt, 9000)
+        : Math.min(0.15, phaseProgress(nowMs, startedAt, 9000));
       break;
     case 'stabilize':
       phase = work < 0.5 ? 'clearing' : 'pumping';
