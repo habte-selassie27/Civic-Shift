@@ -7,14 +7,18 @@ import {
   ambientMixFor,
   audioProfileFor,
   nextVolume,
-  voiceLineFor,
+  stepVolume,
+  voiceClipFor,
   type AmbientLayer,
   type AmbientState,
   type IncidentAudioPhase,
   type Sound,
   type SoundEffectKind,
+  type VoiceClip,
   type VoiceContext,
 } from '../shared/audio';
+
+import { dropVoicesFor, enqueueVoice, readingTimeMs, takeVoice, VOICE_GAP_MS, type VoiceItem } from './voiceQueue';
 
 export type { Sound } from '../shared/audio';
 
@@ -231,6 +235,10 @@ const createEffect = (
   };
 };
 
+/** Beeping effects (radio chirps, beacons, alarm bells): they follow the Voice
+ * switch and slider, so "Voice off" leaves no beeps at all. */
+const RADIO_EFFECTS: ReadonlySet<SoundEffectKind> = new Set<SoundEffectKind>(['radio', 'beacon', 'alarm']);
+
 /** Synthesized cues + a layered city ambience. No assets, no autoplay. */
 export const useAudio = () => {
   const [volume, setVolume] = useState(() => {
@@ -257,7 +265,9 @@ export const useAudio = () => {
   const channelsRef = useRef<AudioChannels>({ ambient: 1, effects: 1, voice: 1, music: 1 });
   const [channels, setChannelsState] = useState<AudioChannels>(channelsRef.current);
   const [captions, setCaptions] = useState<Caption[]>([]);
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [voiceEnabled, setVoiceEnabledState] = useState(true);
+  /** Voice on/off as a ref so audio callbacks always see the current switch. */
+  const voiceEnabledRef = useRef(true);
   const [captionsEnabled, setCaptionsEnabled] = useState(true);
   const focusRef = useRef<{ x: number; y: number } | null>(null);
   const effectsBusRef = useRef<GainNode | null>(null);
@@ -268,6 +278,13 @@ export const useAudio = () => {
   const activeEffectsRef = useRef<Map<string, Set<() => void>>>(new Map());
   const utterancesRef = useRef<Map<string, SpeechSynthesisUtterance>>(new Map());
   const captionTimersRef = useRef<number[]>([]);
+  const voiceQueueRef = useRef<VoiceItem[]>([]);
+  const voiceBusyRef = useRef(false);
+  const voiceTimerRef = useRef<number | null>(null);
+  const pumpVoiceRef = useRef<() => void>(() => undefined);
+  const onAirIdRef = useRef<string | null>(null);
+  /** Increments per line; a late callback from an earlier line is ignored. */
+  const voiceTicketRef = useRef(0);
 
   useEffect(() => {
     volumeRef.current = volume;
@@ -301,7 +318,7 @@ export const useAudio = () => {
     }
     if (!voiceBusRef.current) {
       const bus = ctx.createGain();
-      bus.gain.value = channelsRef.current.voice * volumeRef.current;
+      bus.gain.value = voiceEnabledRef.current ? channelsRef.current.voice * volumeRef.current : 0;
       bus.connect(ctx.destination);
       voiceBusRef.current = bus;
     }
@@ -324,7 +341,8 @@ export const useAudio = () => {
     for (const layer of Object.keys(AMBIENT_LAYERS) as AmbientLayer[]) {
       const nodes = layers.get(layer);
       if (!nodes) continue;
-      const target = currentVolume === 0 || hidden
+      // The radio crackle is part of the dispatcher radio: off with the voice.
+      const target = currentVolume === 0 || hidden || (layer === 'radio' && !voiceEnabledRef.current)
         ? 0
         : AMBIENT_LAYERS[layer].gain * mix[layer] * currentVolume * channelsRef.current.ambient;
       nodes.gain.gain.cancelScheduledValues(ctx.currentTime);
@@ -338,7 +356,7 @@ export const useAudio = () => {
       effectsBusRef.current.gain.setTargetAtTime(channelsRef.current.effects * currentVolume, now, 0.05);
     }
     if (voiceBusRef.current) {
-      voiceBusRef.current.gain.setTargetAtTime(channelsRef.current.voice * currentVolume, now, 0.05);
+      voiceBusRef.current.gain.setTargetAtTime(voiceEnabledRef.current ? channelsRef.current.voice * currentVolume : 0, now, 0.05);
     }
     if (musicGainRef.current) {
       musicGainRef.current.gain.setTargetAtTime(channelsRef.current.music * currentVolume * 0.07, now, 0.05);
@@ -355,10 +373,19 @@ export const useAudio = () => {
   useEffect(() => {
     const ctx = contextRef.current;
     if (ctx) applyAmbient(ctx);
+    // Browser speech is not routed through the mix: muting must stop it outright.
+    if (volume === 0 && typeof speechSynthesis !== 'undefined') {
+      try { speechSynthesis.cancel(); } catch { /* unavailable */ }
+    }
   }, [volume, applyAmbient]);
 
   const ensureContext = useCallback((force = false): AudioContext | null => {
     if (volume === 0 && !force) return null;
+    // Browsers refuse audio until the player has clicked or pressed a key in
+    // this page; asking earlier only logs an "AudioContext was not allowed"
+    // warning. Events before that are shown as captions only.
+    const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+    if (!contextRef.current && activation && !activation.hasBeenActive) return null;
     try {
       const AudioCtor =
         window.AudioContext ??
@@ -376,9 +403,12 @@ export const useAudio = () => {
 
   const play = useCallback(
     (sound: Sound) => {
-      if (volume === 0) return;
+      // Button tones are beeps too: silent when the voice is off.
+      if (volume === 0 || channelsRef.current.effects === 0 || !voiceEnabledRef.current) return;
       const ctx = ensureContext();
       if (!ctx) return;
+      // Button cues are effects: the Effects slider and master volume both apply.
+      const bus = effectsBusRef.current;
       try {
         const motif = SOUND_MOTIFS[sound];
         motif.notes.forEach((frequency, index) => {
@@ -387,7 +417,7 @@ export const useAudio = () => {
           const gain = ctx.createGain();
           oscillator.type = motif.waveform;
           oscillator.frequency.setValueAtTime(frequency, start);
-          const peak = motif.gain * volume;
+          const peak = bus ? motif.gain : motif.gain * volume;
           gain.gain.setValueAtTime(0.0001, start);
           gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + 0.015);
           gain.gain.exponentialRampToValueAtTime(0.0001, start + motif.duration);
@@ -401,7 +431,7 @@ export const useAudio = () => {
             node = filter;
           }
           oscillator.connect(gain);
-          node.connect(ctx.destination);
+          node.connect(bus ?? ctx.destination);
           oscillator.start(start);
           oscillator.stop(start + motif.duration + 0.02);
         });
@@ -437,7 +467,7 @@ export const useAudio = () => {
       }
       if (voiceBusRef.current) {
         voiceBusRef.current.gain.setTargetAtTime(
-          channelsRef.current.voice * volumeRef.current, ctx.currentTime, 0.05,
+          voiceEnabledRef.current ? channelsRef.current.voice * volumeRef.current : 0, ctx.currentTime, 0.05,
         );
       }
       if (musicGainRef.current) {
@@ -506,6 +536,18 @@ export const useAudio = () => {
   }, [loadBuffer]);
 
   const stopIncidentAudio = useCallback((id: string) => {
+    // Its unspoken lines are no longer news.
+    voiceQueueRef.current = dropVoicesFor(voiceQueueRef.current, id);
+    // If its line is on air it is cut below; free the channel right away
+    // (the pump runs after this, once the incident's own new line is queued).
+    if (onAirIdRef.current === id) {
+      if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+      voiceTicketRef.current += 1;
+      voiceBusyRef.current = false;
+      onAirIdRef.current = null;
+      window.setTimeout(() => pumpVoiceRef.current(), VOICE_GAP_MS);
+    }
     const ambient = incidentAmbientRef.current;
     if (ambient && ambient.id === id) {
       ambient.stop();
@@ -526,45 +568,113 @@ export const useAudio = () => {
     setCaptions((current) => current.filter((caption) => caption.id !== id));
   }, []);
 
-  const speak = useCallback((id: string, text: string, phase: IncidentAudioPhase, level = 1) => {
-    if (!voiceEnabled || volumeRef.current === 0 || channelsRef.current.voice === 0) return;
+  /** Caption shown while its line is on air, then cleared. */
+  const showCaption = useCallback((item: VoiceItem, onAirMs: number) => {
+    if (!captionsEnabled) return;
+    const entry: Caption = { id: item.id, text: item.text, phase: item.phase };
+    const timer = window.setTimeout(() => {
+      setCaptions((current) => current.filter((caption) => caption !== entry));
+    }, onAirMs + 2500);
+    captionTimersRef.current.push(timer);
+    setCaptions((current) => [...current.filter((caption) => caption.id !== item.id), entry].slice(-3));
+  }, [captionsEnabled]);
+
+  /**
+   * Dispatcher radio: say the next queued line, wait for it to finish plus a
+   * short gap, then the next. One voice at a time, never a pile-up.
+   */
+  const pumpVoice = useCallback(() => {
+    if (voiceBusyRef.current) return;
+    const { item, rest } = takeVoice(voiceQueueRef.current, Date.now());
+    voiceQueueRef.current = rest;
+    if (!item) return;
+    voiceBusyRef.current = true;
+    onAirIdRef.current = item.id;
+    const ticket = ++voiceTicketRef.current;
+    const current = () => ticket === voiceTicketRef.current && onAirIdRef.current === item.id;
+    const finish = (onAirMs: number) => {
+      if (!current()) return;
+      voiceTimerRef.current = window.setTimeout(() => {
+        voiceBusyRef.current = false;
+        voiceTimerRef.current = null;
+        onAirIdRef.current = null;
+        pumpVoiceRef.current();
+      }, onAirMs + VOICE_GAP_MS);
+    };
+    const silent = () => {
+      // Muted, voice off or no recording: the caption still gets its turn.
+      const ms = readingTimeMs(item.text);
+      showCaption(item, ms);
+      finish(ms);
+    };
+    const audible = voiceEnabled && volumeRef.current > 0 && channelsRef.current.voice > 0 && !document.hidden;
+    if (!audible) {
+      silent();
+      return;
+    }
     const ctx = ensureContext();
-    if (ctx && voiceBusRef.current && AUDIO_ASSETS.enabled) {
-      void playRecorded(AUDIO_ASSETS.voice(id, phase), voiceBusRef.current, level).then((stop) => {
-        if (!stop) return;
-        const set = activeEffectsRef.current.get(id) ?? new Set<() => void>();
-        set.add(stop);
-        activeEffectsRef.current.set(id, set);
-        window.setTimeout(() => {
-          set.delete(stop);
-          if (set.size === 0) activeEffectsRef.current.delete(id);
-        }, 12000);
+    const bus = voiceBusRef.current;
+    if (ctx && bus && AUDIO_ASSETS.enabled) {
+      const path = item.path;
+      void loadBuffer(path).then((buffer) => {
+        // Cut while loading (its incident was stopped): never play it late.
+        if (!current()) return;
+        if (!buffer) {
+          silent();
+          return;
+        }
+        const ms = Math.round(buffer.duration * 1000);
+        showCaption(item, ms);
+        finish(ms);
+        void playRecorded(path, bus, item.level).then((stop) => {
+          if (!stop) return;
+          const set = activeEffectsRef.current.get(item.id) ?? new Set<() => void>();
+          set.add(stop);
+          activeEffectsRef.current.set(item.id, set);
+          window.setTimeout(() => {
+            set.delete(stop);
+            if (set.size === 0) activeEffectsRef.current.delete(item.id);
+          }, ms + 500);
+        });
       });
-    } else if (typeof speechSynthesis !== 'undefined') {
+      return;
+    }
+    if (typeof speechSynthesis !== 'undefined') {
       try {
         speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
+        const utterance = new SpeechSynthesisUtterance(item.text);
         utterance.lang = 'en-US';
         utterance.rate = 1;
         utterance.pitch = 1;
         utterance.volume = channelsRef.current.voice * volumeRef.current;
-        utterance.onend = () => utterancesRef.current.delete(id);
-        utterance.onerror = () => utterancesRef.current.delete(id);
-        utterancesRef.current.set(id, utterance);
+        let done = false;
+        const end = () => {
+          if (done) return;
+          done = true;
+          utterancesRef.current.delete(item.id);
+          finish(0);
+        };
+        utterance.onend = end;
+        utterance.onerror = end;
+        utterancesRef.current.set(item.id, utterance);
+        showCaption(item, readingTimeMs(item.text));
         speechSynthesis.speak(utterance);
+        // Some browsers never fire onend; never let the radio stall.
+        window.setTimeout(end, readingTimeMs(item.text) + 4000);
+        return;
       } catch {
-        // TTS is decorative; captions still deliver the message.
+        // TTS is decorative; fall through to captions only.
       }
     }
-    if (captionsEnabled) {
-      const entry: Caption = { id, text, phase };
-      const timer = window.setTimeout(() => {
-        setCaptions((current) => current.filter((caption) => caption !== entry));
-      }, 7000);
-      captionTimersRef.current.push(timer);
-      setCaptions((current) => [...current.filter((caption) => caption.id !== id), entry].slice(-3));
-    }
-  }, [voiceEnabled, captionsEnabled, ensureContext, playRecorded]);
+    silent();
+  }, [voiceEnabled, ensureContext, loadBuffer, playRecorded, showCaption]);
+  pumpVoiceRef.current = pumpVoice;
+
+  /** Queue a dispatcher line; the radio says it when the channel is free. */
+  const speak = useCallback((id: string, clip: VoiceClip, phase: IncidentAudioPhase, level = 1) => {
+    voiceQueueRef.current = enqueueVoice(voiceQueueRef.current, { id, phase, text: clip.caption, path: clip.path, level, queuedAt: Date.now() });
+    pumpVoiceRef.current();
+  }, []);
 
   /** Main event entry point: sound effects + voice + caption for one incident phase. */
   const playIncidentAudio = useCallback((event: IncidentAudioEvent) => {
@@ -581,10 +691,15 @@ export const useAudio = () => {
       const set = activeEffectsRef.current.get(id) ?? new Set<() => void>();
       // Cap concurrent layers so a busy city never becomes chaotic.
       const top = [...profile.effects].sort((a, b) => b.gain - a.gain).slice(0, 3);
+      const voiceOn = voiceEnabledRef.current && channelsRef.current.voice > 0;
       for (const spec of top) {
         if (set.size >= 6) break;
-        if (AUDIO_ASSETS.enabled && effectsBusRef.current) {
-          void playRecorded(AUDIO_ASSETS.sfx(spec.kind), effectsBusRef.current, spec.gain * level).then((stop) => {
+        // Beeps (radio, beacon, alarm) follow the Voice switch and slider.
+        const radio = RADIO_EFFECTS.has(spec.kind);
+        if (radio && !voiceOn) continue;
+        const bus = radio ? voiceBusRef.current : effectsBusRef.current;
+        if (AUDIO_ASSETS.enabled && bus) {
+          void playRecorded(AUDIO_ASSETS.sfx(spec.kind), bus, spec.gain * level).then((stop) => {
             if (!stop) return;
             set.add(stop);
             activeEffectsRef.current.set(id, set);
@@ -629,8 +744,8 @@ export const useAudio = () => {
         }
       }
     }
-    const line = voiceLineFor(id, phase, context);
-    speak(id, line, phase, level);
+    // The incident's own recording only when all it says is true; else the shared line.
+    speak(id, voiceClipFor(id, phase, context), phase, level);
   }, [ensureContext, spatialGain, speak, stopIncidentAudio, playRecorded]);
 
   useEffect(() => {
@@ -673,6 +788,10 @@ export const useAudio = () => {
   useEffect(() => () => {
     for (const timer of captionTimersRef.current) window.clearTimeout(timer);
     captionTimersRef.current = [];
+    if (voiceTimerRef.current !== null) window.clearTimeout(voiceTimerRef.current);
+    voiceTimerRef.current = null;
+    voiceQueueRef.current = [];
+    voiceBusyRef.current = false;
     for (const active of activeEffectsRef.current.values()) {
       for (const stop of active) stop();
     }
@@ -701,6 +820,13 @@ export const useAudio = () => {
     if (ctx) void ctx.close().catch(() => undefined);
   }, []);
 
+  /** Forces the city sound on and resumes the AudioContext from a gesture. */
+  const enableSound = useCallback(() => {
+    lastAudibleRef.current = DEFAULT_VOLUME;
+    ensureContext(true);
+    setVolume(DEFAULT_VOLUME);
+  }, [ensureContext]);
+
   const toggleMute = useCallback(() => {
     if (volume === 0) {
       const next = lastAudibleRef.current > 0 ? lastAudibleRef.current : DEFAULT_VOLUME;
@@ -713,8 +839,7 @@ export const useAudio = () => {
   }, [volume, ensureContext]);
 
   const increaseVolume = useCallback(() => {
-    const found = VOLUME_STEPS.findIndex((step) => step === volume);
-    const next = VOLUME_STEPS[Math.min((found === -1 ? 0 : found) + 1, VOLUME_STEPS.length - 1)]!;
+    const next = stepVolume(volume, 1);
     if (next === volume) return;
     lastAudibleRef.current = next;
     ensureContext(true);
@@ -722,8 +847,7 @@ export const useAudio = () => {
   }, [volume, ensureContext]);
 
   const decreaseVolume = useCallback(() => {
-    const found = VOLUME_STEPS.findIndex((step) => step === volume);
-    const next = VOLUME_STEPS[Math.max((found === -1 ? 0 : found) - 1, 0)]!;
+    const next = stepVolume(volume, -1);
     if (next === volume) return;
     if (next > 0) lastAudibleRef.current = next;
     ensureContext(true);
@@ -739,9 +863,26 @@ export const useAudio = () => {
     setVolume(next);
   }, [volume, ensureContext]);
 
+  /** Voice off silences the radio at once: the line on air, TTS and chirps. */
+  const setVoiceEnabled = useCallback((enabled: boolean) => {
+    voiceEnabledRef.current = enabled;
+    setVoiceEnabledState(enabled);
+    const ctx = contextRef.current;
+    if (ctx && voiceBusRef.current) {
+      voiceBusRef.current.gain.setTargetAtTime(
+        enabled ? channelsRef.current.voice * volumeRef.current : 0, ctx.currentTime, 0.03,
+      );
+    }
+    if (ctx) applyAmbient(ctx);
+    if (!enabled && typeof speechSynthesis !== 'undefined') {
+      try { speechSynthesis.cancel(); } catch { /* unavailable */ }
+    }
+  }, [applyAmbient]);
+
   return {
     volume,
     muted: volume === 0,
+    enableSound,
     toggleMute,
     increaseVolume,
     decreaseVolume,
