@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DispatchDoctrine, StructureCondition } from '../shared/types';
-import { missionUnitType } from '../shared/types';
+import { missionUnitType, supportUnitType } from '../shared/types';
 import { DISTRICTS, districtCenter } from '../shared/city';
 import { DISTRICT_LABELS } from '../shared/constants';
 import { useGame } from './useGame';
@@ -10,25 +10,39 @@ import { useQuality } from './useQuality';
 import type { PerfSample } from './components/City3D';
 import type { CameraControls } from './components/IsoMap';
 import { vehicleToCityUnit } from '../shared/world/vehicles';
-import { ActionBar, InspectorPanel, MissionBoard, TopBar } from './components/GameHUD';
+import { ActionBar, InspectorPanel, MissionBoard, RushBanner, TopBar } from './components/GameHUD';
 import { IsoMap } from './components/IsoMap';
 import { City3D, supportsWebGL } from './components/City3D';
 import { CityErrorBoundary } from './components/CityErrorBoundary';
-import { buildIncidentDemo } from './incidentDemo';
-import { INCIDENT_VISUAL_SPECS } from '../shared/world/incidentVisuals';
-import { demoResponseSceneFor, responseSceneFor, type ResponseScene } from '../shared/world/response';
+import { buildIncidentDemo, incidentsForDisplay, pinnedIncidentFor, unfixedIncidents } from './incidentDemo';
+import { INCIDENT_VISUAL_SPECS, visualForIncident, visualSpecByNumber } from '../shared/world/incidentVisuals';
+import { demoResponseFor, responseSceneFor, type ResponseScene } from '../shared/world/response';
 import { ReportView } from './components/ReportView';
-import { HelpView, HistoryView, StandingsView } from './components/InfoViews';
+import { CrewsPanel, HelpView, HistoryView, SeasonPanel, StandingsView } from './components/InfoViews';
 import { FirstRunTutorial, shouldShowTutorial } from './components/Tutorial';
+import { freshScoreEntries, TICKER_MAX, TICKER_MS } from './scoreTicker';
+import { crewById } from '../shared/crews';
+import type { ScoreFeedEntry } from '../shared/api';
 
-type Panel = 'report' | 'history' | 'standings' | 'help' | null;
+type Panel = 'report' | 'history' | 'standings' | 'crews' | 'season' | 'help' | null;
 
 export const App = () => {
-  const { view, loading, busy, notice, load, operate, vote, setNotice } = useGame();
+  const { view, loading, busy, notice, load, operate, vote, qaPin, joinCrew, setCrewFlair, setNotice, startRush, leaveRush } = useGame();
   const audio = useAudio();
   const [previewIncident, setPreviewIncident] = useState<number | null>(null);
+  // QA only: the last previewed incident remains on the live map after exit.
+  const [qaPinnedNumber, setQaPinnedNumber] = useState<number | null>(null);
   // Preview state is in-memory only: it never touches server-authoritative data.
   const demo = useMemo(() => (view ? buildIncidentDemo(view, previewIncident) : null), [view, previewIncident]);
+  const qaMode = view?.unlimitedActions === true;
+  const qaPinned = useMemo(
+    () => pinnedIncidentFor(view, qaPinnedNumber, qaMode),
+    [view, qaPinnedNumber, qaMode],
+  );
+  const displayedIncidents = useMemo(
+    () => incidentsForDisplay(view, demo, qaPinned),
+    [view, demo, qaPinned],
+  );
   // Ambient sound follows the same derived world state as the renderer.
   const incidentPressure = view
     ? Math.min(1, view.incidents.filter((incident) => incident.committed < incident.demand).length / 6)
@@ -58,10 +72,8 @@ export const App = () => {
     const seen = audioStateRef.current;
     const escalation = view.escalationLevel;
     // While a preview is active it stands in for any real incident with the
-    // same id, so the map, the panel and the audio all describe one event.
-    const displayedIncidents = demo
-      ? [...view.incidents.filter((incident) => incident.id !== demo.incident.id), demo.incident]
-      : view.incidents;
+    // same id, so the map, the panel and the audio all describe one event. A
+    // QA-pinned incident stays in this list after the preview closes.
     for (const incident of displayedIncidents) {
       const mission = view.missions.find((item) => item.incidentId === incident.id);
       const arrived = incident.landedCapacity > 0;
@@ -104,7 +116,7 @@ export const App = () => {
         seen.delete(id);
       }
     }
-  }, [view, demo, audio.playIncidentAudio, audio.stopIncidentAudio]);
+  }, [view, displayedIncidents, audio.playIncidentAudio, audio.stopIncidentAudio]);
 
   const quality = useQuality();
   const [perf, setPerf] = useState<PerfSample | null>(null);
@@ -119,11 +131,14 @@ export const App = () => {
   const [incidentId, setIncidentId] = useState<string | null>(null);
   const [audioPanelOpen, setAudioPanelOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [resetCount, setResetCount] = useState(0);
 
   useEffect(() => {
-    const incident = demo?.incident ?? view?.incidents.find((item) => item.id === incidentId);
+    const incident = demo?.incident
+      ?? qaPinned
+      ?? view?.incidents.find((item) => item.id === incidentId);
     audio.setIncidentFocus(incident?.tile ?? null);
-  }, [incidentId, view?.incidents, demo, audio.setIncidentFocus]);
+  }, [incidentId, view?.incidents, demo, qaPinned, audio.setIncidentFocus]);
 
   const [buildingId, setBuildingId] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ x: number; y: number } | null>(null);
@@ -136,26 +151,69 @@ export const App = () => {
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const webgl = useMemo(() => supportsWebGL(), []);
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('2d');
-  const initialized = useRef(false);
   const tutorialChecked = useRef(false);
   const districtTimer = useRef<number | null>(null);
   const cameraControls = useRef<CameraControls | null>(null);
 
   useEffect(() => {
-    if (!previewIncident && !responseDemoOn) return;
-    const timer = window.setInterval(() => setResponseTick(Date.now()), 250);
-    return () => window.clearInterval(timer);
+    if (resetCount === 0) return;
+    setPreviewIncident(null);
+    setResponseDemoOn(false);
+    setQaPinnedNumber(null);
+  }, [resetCount]);
+
+  // The preview restarts its response from the beginning whenever it changes.
+  // Like in-game messages, confirmations fade on their own; errors stay until dismissed.
+  useEffect(() => {
+    if (!notice || notice.kind === 'error') return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice, setNotice]);
+
+  // Live points: new server-confirmed score events pop over the map briefly.
+  const scoreSeenRef = useRef<Set<string> | null>(null);
+  const [scoreTicker, setScoreTicker] = useState<readonly ScoreFeedEntry[]>([]);
+  const scoreFeed = view?.community.scoreFeed;
+  useEffect(() => {
+    if (!scoreFeed) return;
+    const { fresh, seen } = freshScoreEntries(scoreSeenRef.current, scoreFeed);
+    scoreSeenRef.current = seen;
+    if (fresh.length === 0) return;
+    setScoreTicker((current) => [...current, ...fresh].slice(-TICKER_MAX));
+    const ids = new Set(fresh.map((item) => item.id));
+    window.setTimeout(() => setScoreTicker((current) => current.filter((item) => !ids.has(item.id))), TICKER_MS);
+  }, [scoreFeed]);
+
+  const [demoStartMs, setDemoStartMs] = useState(() => Date.now());
+  useEffect(() => {
+    setDemoStartMs(Date.now());
   }, [previewIncident, responseDemoOn]);
 
+  // Vehicle timestamps are server time; keep the response clock in step with it.
+  const serverClockOffsetMs = useMemo(
+    () => (view ? Date.parse(view.serverNow) - Date.now() : 0),
+    [view?.serverNow],
+  );
+  const fleetActive = (view?.vehicles ?? []).some((v) => v.phase !== 'none');
   useEffect(() => {
-    if (!view || initialized.current) return;
-    initialized.current = true;
+    if (!previewIncident && !responseDemoOn && !fleetActive) return;
+    const timer = window.setInterval(() => setResponseTick(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [previewIncident, responseDemoOn, fleetActive]);
+
+  // Keep a mission selected across reloads and QA resets (and recover when a
+  // QA target disappears). The old one-shot guard left the action bar empty
+  // ("Pick one operation") after a reset, making every guided button
+  // unclickable until a card was clicked manually.
+  useEffect(() => {
+    if (!view) return;
+    if (missionId !== null && view.missions.some((item) => item.id === missionId)) return;
     const first = view.missions[0];
     if (first) {
       setMissionId(first.id);
       setIncidentId(first.incidentId);
     }
-  }, [view, initialized]);
+  }, [view, missionId]);
 
   // First run only: new browser and no accepted actions yet. Returning players
   // with cleared storage are never interrupted by the walkthrough.
@@ -234,19 +292,74 @@ export const App = () => {
 
   const mission = view.missions.find((item) => item.id === missionId) ?? null;
   const hour = new Date(view.serverNow).getUTCHours();
+
+  // QA only: leaving a preview persists the incident as a real town target, so
+  // it can still be inspected, dispatched to and repaired afterwards.
+  const exitPreview = () => {
+    const number = qaPinnedNumber;
+    setPreviewIncident(null);
+    setResponseDemoOn(false);
+    if (!qaMode || number === null) return;
+    const spec = visualSpecByNumber(number);
+    if (!spec) return;
+    void qaPin(number).then((next) => {
+      if (!next) return;
+      const pinnedMission = next.missions.find((item) => item.incidentId === spec.id);
+      setIncidentId(spec.id);
+      if (pinnedMission) setMissionId(pinnedMission.id);
+    });
+  };
+
+  // QA only: choosing an incident makes it a real, playable target straight
+  // away — no look-only preview step — then selects it and frames it.
+  const playIncident = (number: number) => {
+    const spec = visualSpecByNumber(number);
+    if (!spec) return;
+    setPreviewIncident(null);
+    setResponseDemoOn(false);
+    setQaPinnedNumber(number);
+    setIncidentId(spec.id);
+    setBuildingId(null);
+    void qaPin(number).then((next) => {
+      if (!next) return;
+      const pinnedMission = next.missions.find((item) => item.incidentId === spec.id);
+      if (pinnedMission) setMissionId(pinnedMission.id);
+      cameraControls.current?.focusIncident(spec.id);
+    });
+  };
+
+  const clearQaTarget = () => {
+    const number = qaPinnedNumber;
+    setQaPinnedNumber(null);
+    if (number !== null) void qaPin(number, true);
+  };
   // Incident previews replace the world state feeding whichever renderer is
-  // active. Nothing is sent to the server, so the shared city is untouched.
-  const displayIncidents = demo ? [demo.incident] : view.incidents;
-  const responseScenes: ResponseScene[] = demo
-    ? [demoResponseSceneFor(demo.incident.id, responseTick, demo.incident.tile)]
+  // active. Nothing is sent to the server, so the shared city is untouched. In
+  // QA mode the last previewed incident stays pinned to the live map on exit.
+  // Fixed incidents leave the map (they stay on the left list as "✓ Fixed").
+  // The audio lifecycle above still sees them, so the resolution cue plays.
+  const activeIncidents = demo ? displayedIncidents : unfixedIncidents(view, displayedIncidents);
+  // Previews run a local two-crew response on the real road graph; the live
+  // city derives every scene from the authoritative vehicle timeline.
+  const demoResponse = demo
+    ? demoResponseFor({ ...demo.incident, kind: visualForIncident(demo.incident).kind }, demoStartMs, responseTick)
     : responseDemoOn
-      ? [demoResponseSceneFor('riverside-flood', responseTick, { x: 1, y: 3 })]
-      : displayIncidents.map((incident) => responseSceneFor(
-        incident.id,
-        view.missions.find((item) => item.incidentId === incident.id),
-        responseTick,
-        incident.tile,
-      ));
+      ? demoResponseFor({ id: 'riverside-flood', tile: { x: 1, y: 3 }, category: 'flood', demand: 3 }, demoStartMs, responseTick)
+      : null;
+  const allResponseScenes: ResponseScene[] = demoResponse
+    ? [demoResponse.scene]
+    : activeIncidents.map((incident) => responseSceneFor(
+      { ...incident, kind: visualForIncident(incident).kind },
+      view.missions.find((item) => item.incidentId === incident.id),
+      view.vehicles ?? [],
+      responseTick + serverClockOffsetMs,
+    ));
+  // An incident leaves the map the moment its work finishes, without waiting
+  // for the server's next refresh; nothing "fixed" is ever drawn.
+  const resolvedIds = new Set(allResponseScenes.filter((scene) => scene.phase === 'resolved').map((scene) => scene.incidentId));
+  const displayIncidents = activeIncidents.filter((incident) => !resolvedIds.has(incident.id));
+  const responseScenes = allResponseScenes.filter((scene) => scene.phase !== 'resolved');
+  const displayVehicles = demoResponse ? demoResponse.vehicles : (view.vehicles ?? []);
   const displayEnvironment = demo?.environment ?? view.environment;
   const displayRoadStates = demo?.roadStates ?? view.roadStates;
   const displayWeather = demo?.weather ?? view.scenario.weather;
@@ -301,6 +414,9 @@ export const App = () => {
     }
     setPreviewIncident(null);
     setResponseDemoOn(false);
+    setQaPinnedNumber(null);
+    audio.enableSound();
+    setResetCount((value) => value + 1);
     setMissionId(null);
     setIncidentId(null);
     setBuildingId(null);
@@ -332,7 +448,7 @@ export const App = () => {
       civilianState={view.civilianState}
       quality={quality}
       cycleId={displayCycleId}
-      vehicles={view.vehicles}
+      vehicles={displayVehicles}
       selectedVehicleId={unitId}
       onSelectVehicle={(id) => { setUnitId(id); setRoadKey(null); }}
       selectedBuildingId={buildingId}
@@ -354,12 +470,16 @@ export const App = () => {
         muted={audio.muted}
         volume={audio.volume}
         onToggleMute={audio.toggleMute}
+        onEnableSound={audio.enableSound}
         onIncreaseVolume={audio.increaseVolume}
         onDecreaseVolume={audio.decreaseVolume}
         onQaReset={() => { void resetGame(); }}
         resetting={resetting}
         compact={focusMode}
+        onRush={() => { void startRush(); }}
+        onLeaveRush={leaveRush}
       />
+      {view.rush && <RushBanner view={view} />}
 
       <div className={`game-layout${wideMap || focusMode ? ' is-wide' : ''}`}>
         {!focusMode && <MissionBoard
@@ -373,6 +493,11 @@ export const App = () => {
             setBuildingId(null);
           }}
           onVote={(id) => {
+            // Directives belong to the shared city, not a private rush.
+            if (view.rush) {
+              setNotice({ kind: 'error', text: 'Directive votes happen in the shared city. Go back to the city to vote.' });
+              return;
+            }
             void vote(id).then((ok) => {
               if (ok) audio.play('vote');
             });
@@ -383,13 +508,54 @@ export const App = () => {
         />}
 
         <section className="world-panel" aria-label="City world">
+          {/* Game-style notification feed: pinned to the map's free top-left
+              corner so it never covers the action bar or camera controls. */}
+          {(notice || audio.captions.length > 0 || scoreTicker.length > 0) && (
+            <div className="game-feed">
+              {notice && (
+                <button
+                  type="button"
+                  className={`game-feed__item game-feed__item--${notice.kind === 'error' ? 'error' : 'info'}`}
+                  role={notice.kind === 'error' ? 'alert' : 'status'}
+                  title="Dismiss"
+                  onClick={() => setNotice(null)}
+                >
+                  {notice.text}
+                </button>
+              )}
+              {scoreTicker.length > 0 && (
+                <div aria-live="polite">
+                  {scoreTicker.map((item) => (
+                    <p
+                      key={item.id}
+                      className={`game-feed__item game-feed__item--points${item.username === view?.player.username ? ' game-feed__item--mine' : ''}`}
+                    >
+                      <b>+{item.points}</b> {item.crew ? `${crewById(item.crew).emoji} ` : ''}u/{item.username} · {item.text}
+                    </p>
+                  ))}
+                </div>
+              )}
+              <div aria-live="polite">
+                {audio.captions.slice(-3).map((caption) => (
+                  <p
+                    key={`${caption.id}-${caption.phase}`}
+                    className={`game-feed__item game-feed__item--${caption.phase === 'failure' || caption.phase === 'escalation' ? 'error' : caption.phase === 'resolution' || caption.phase === 'containment' ? 'success' : 'info'}`}
+                  >
+                    <b>{caption.phase.toUpperCase()}</b> {caption.text}
+                  </p>
+                ))}
+              </div>
+            </div>
+          )}
           {viewMode === '3d' && webgl ? (
             <CityErrorBoundary fallback={isoMap} onError={() => setViewMode('2d')}>
               <City3D
                 incidents={displayIncidents}
                 responseScenes={responseScenes}
                 missions={demo ? [] : view.missions}
-                units={demo ? [] : [...view.units, ...(view.vehicles ?? []).filter((v) => v.phase !== 'none').map((v) => vehicleToCityUnit(v))]}
+                units={demoResponse
+                  ? demoResponse.vehicles.map((v) => vehicleToCityUnit(v))
+                  : [...view.units, ...(view.vehicles ?? []).filter((v) => v.phase !== 'none').map((v) => vehicleToCityUnit(v))]}
                 selectedIncidentId={demo ? demo.incident.id : incidentId}
                 selectedBuilding={buildingId}
                 onSelectIncident={(id) => {
@@ -455,6 +621,20 @@ export const App = () => {
                 <button className="btn btn--small" aria-label="Rotate city right" title="Rotate right 45°" onClick={() => cameraControls.current?.rotateRight()}>↻</button>
                 <button className="btn btn--small" aria-label="Zoom in" title="Zoom in" onClick={() => cameraControls.current?.zoomIn()}>+</button>
                 <button className="btn btn--small" aria-label="Zoom out" title="Zoom out" onClick={() => cameraControls.current?.zoomOut()}>−</button>
+                {(previewIncident !== null || responseDemoOn) && (
+                  <button className="btn btn--small" onClick={exitPreview}>
+                    Exit preview
+                  </button>
+                )}
+                {qaPinned && previewIncident === null && (
+                  <button
+                    className="btn btn--small"
+                    title={`Remove QA target ${qaPinned.title} from the live map`}
+                    onClick={clearQaTarget}
+                  >
+                    Clear QA target
+                  </button>
+                )}
                 <button className="btn btn--small" aria-pressed={audioPanelOpen} onClick={() => setAudioPanelOpen((value) => !value)}>Audio</button>
                 <button
                   className="btn btn--small"
@@ -464,26 +644,31 @@ export const App = () => {
                 >
                   {resetting ? 'Resetting…' : 'QA reset'}
                 </button>
-                <button className="btn btn--small" onClick={() => { const id = demo?.incident.id ?? incidentId; if (id) cameraControls.current?.focusIncident(id); }}>Focus incident</button>
+                <button className="btn btn--small" onClick={() => { const id = demo?.incident.id ?? qaPinned?.id ?? incidentId; if (id) cameraControls.current?.focusIncident(id); }}>Focus incident</button>
                 <button className="btn btn--small" onClick={() => setFocusMode((value) => !value)} aria-pressed={focusMode}>
                   {focusMode ? 'Exit focus' : 'Focus city'}
                 </button>
                 <select
                   className="incident-preview"
-                  aria-label="Preview incident in the active city"
-                  value={previewIncident ?? ''}
+                  aria-label={qaMode ? 'Play any incident in the live city' : 'Preview incident in the active city'}
+                  value={previewIncident ?? (qaMode && qaPinnedNumber !== null && !responseDemoOn ? qaPinnedNumber : '')}
                   onChange={(event) => {
                     const value = event.target.value;
                     if (value === 'response') {
                       setResponseDemoOn(true);
                       setPreviewIncident(null);
+                      if (qaMode) setQaPinnedNumber(1);
+                    } else if (value === '') {
+                      exitPreview();
+                    } else if (qaMode) {
+                      playIncident(Number(value));
                     } else {
                       setResponseDemoOn(false);
-                      setPreviewIncident(value === '' ? null : Number(value));
+                      setPreviewIncident(Number(value));
                     }
                   }}
                 >
-                  <option value="">Preview incident</option>
+                  <option value="">{qaMode ? 'Play incident…' : 'Preview incident'}</option>
                   <option value="response">Watch response (#1)</option>
                   {INCIDENT_VISUAL_SPECS.map((spec) => (
                     <option key={spec.number} value={spec.number}>
@@ -534,7 +719,8 @@ export const App = () => {
         {!focusMode && <InspectorPanel
           view={view}
           incidentId={incidentId}
-          previewIncident={demo?.incident ?? null}
+          previewIncident={demo?.incident
+            ?? (qaPinned && !view.incidents.some((item) => item.id === qaPinned.id) ? qaPinned : null)}
           buildingId={buildingId}
           busy={busy}
           unitId={unitId}
@@ -571,7 +757,20 @@ export const App = () => {
             void operate(mission?.id ?? '', 'cancel-assignment', effort, doctrine, undefined, undefined, unitId ?? undefined).then((ok) => { if (ok) audio.play('road'); });
             return;
           }
-          void operate(mission?.id ?? '', action, effort, doctrine, undefined, undefined, unitId ?? undefined).then((ok) => {
+          // Support operations always send a real crew: the selected vehicle if it
+          // fits, otherwise the first available one of the type the action needs.
+          let vehicleId = unitId ?? undefined;
+          if ((action === 'rescue' || action === 'fortify' || action === 'restore') && selectedIncident) {
+            const type = supportUnitType(action, selectedIncident.category);
+            const fits = (v: (typeof availableVehicles)[number]) => v.type === type;
+            const vehicle = availableVehicles.find((v) => v.id === unitId && fits(v)) ?? availableVehicles.find(fits);
+            if (!vehicle) {
+              setNotice({ kind: 'error', text: `No available ${type} unit. Wait for a crew to return, then try again.` });
+              return;
+            }
+            vehicleId = vehicle.id;
+          }
+          void operate(mission?.id ?? '', action, effort, doctrine, undefined, undefined, vehicleId).then((ok) => {
             if (ok) audio.play(action === 'inspect' ? 'alert' : action === 'repair' ? 'build' : action === 'role-tool' ? 'milestone' : 'objective');
           });
         }}
@@ -582,12 +781,14 @@ export const App = () => {
         <div className="drawer-scrim" onClick={() => setPanel(null)}>
           <section className="drawer" onClick={(event) => event.stopPropagation()} aria-label="Secondary information">
             <div className="drawer__head">
-              <h2>{panel === 'report' ? 'Daily report' : panel === 'history' ? 'History' : panel === 'standings' ? 'Standings' : 'How to play'}</h2>
+              <h2>{panel === 'report' ? 'Daily report' : panel === 'history' ? 'History' : panel === 'standings' ? 'Standings' : panel === 'crews' ? 'Crews' : panel === 'season' ? 'Season' : 'How to play'}</h2>
               <button className="btn btn--small" onClick={() => setPanel(null)}>Close</button>
             </div>
             {panel === 'report' && <ReportView view={view} />}
             {panel === 'history' && <HistoryView view={view} />}
             {panel === 'standings' && <StandingsView view={view} />}
+            {panel === 'season' && <SeasonPanel view={view} />}
+            {panel === 'crews' && <CrewsPanel view={view} busy={busy} onJoin={(crew) => { void joinCrew(crew); }} onFlair={(enabled) => { void setCrewFlair(enabled); }} />}
             {panel === 'help' && (
               <HelpView
                 onReplayTutorial={() => {
@@ -605,7 +806,7 @@ export const App = () => {
       {audioPanelOpen && (
         <section className="audio-panel" aria-label="Audio settings">
           <div className="card__head"><h2>Audio</h2><button className="btn btn--small" onClick={() => setAudioPanelOpen(false)}>Close</button></div>
-          <p className="card__hint">Original synthesized soundscapes and browser voice announcements. Captions mirror every line.</p>
+          <p className="card__hint">Voice off silences the dispatcher, radio chirps, alarm beeps and button tones. Captions still show every line.</p>
           {(['ambient', 'effects', 'voice', 'music'] as const).map((channel) => (
             <label className="audio-row" key={channel}>
               <span>{channel.charAt(0).toUpperCase()}{channel.slice(1)}</span>
@@ -618,6 +819,9 @@ export const App = () => {
             </label>
           ))}
           <div className="audio-toggles">
+            {audio.muted && (
+              <button className="btn btn--small btn--primary" onClick={audio.enableSound}>Enable sound</button>
+            )}
             <button className="btn btn--small" aria-pressed={audio.voiceEnabled} onClick={() => audio.setVoiceEnabled(!audio.voiceEnabled)}>
               Voice {audio.voiceEnabled ? 'on' : 'off'}
             </button>
@@ -628,19 +832,6 @@ export const App = () => {
         </section>
       )}
 
-      {audio.captions.length > 0 && (
-        <div className="audio-captions" aria-live="polite">
-          {audio.captions.map((caption) => (
-            <p key={`${caption.id}-${caption.phase}`}><b>{caption.phase.toUpperCase()}</b> {caption.text}</p>
-          ))}
-        </div>
-      )}
-
-      {notice && (
-        <div className={`toast${notice.kind === 'error' ? ' error-box' : ''}`} role={notice.kind === 'error' ? 'alert' : 'status'} onClick={() => setNotice(null)}>
-          {notice.text}
-        </div>
-      )}
     </main>
   );
 };
