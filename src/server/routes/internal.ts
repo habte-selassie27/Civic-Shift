@@ -10,6 +10,16 @@ import type { MenuItemRequest, UiResponse } from '@devvit/web/shared';
 import { installationScope, serverNow, trustedIdentity } from '../context';
 import { redisRepository } from '../redis-repository';
 import { resolveDailyCycle } from '../service';
+import { syncCrewFlair } from '../flair';
+
+/** After a day is decided: crown the new champions, retire old trophies. */
+const syncAllCrewFlair = async (ctx: Parameters<typeof syncCrewFlair>[1]): Promise<void> => {
+  // 25 per batch, at most 4 batches per run; anyone left updates on their next load.
+  for (let batch = 0; batch < 4; batch += 1) {
+    const applied = await syncCrewFlair(redisRepository, ctx);
+    if (applied < 25) return;
+  }
+};
 import { keyBuilder } from '../../shared/repository';
 import { createDailyTown } from '../../shared/engine';
 
@@ -55,11 +65,9 @@ internal.post('/menu/qa-resolve', async (c) => {
   await c.req.json<MenuItemRequest>().catch(() => undefined);
   try {
     const forcedNow = new Date(serverNow().getTime() + 86_400_000);
-    const result = await resolveDailyCycle(redisRepository, {
-      scope: installationScope(),
-      now: forcedNow,
-      identity: trustedIdentity(),
-    });
+    const ctx = { scope: installationScope(), now: forcedNow, identity: trustedIdentity() };
+    const result = await resolveDailyCycle(redisRepository, ctx);
+    if (result.ok) await syncAllCrewFlair(ctx);
     if (!result.ok) {
       console.error('[civic] QA resolution failed', result.error);
       return c.json<UiResponse>({
@@ -84,7 +92,7 @@ internal.post('/menu/qa-resolve', async (c) => {
  * Moderator-only QA reset: wipes today's shared town so the next load creates
  * a fresh daily challenge. Never exposed to ordinary players.
  */
-const performQaReset = async (scope: string) => {
+export const performQaReset = async (scope: string) => {
   const keys = keyBuilder(scope);
   await Promise.all([
     redis.del(keys.town),
@@ -148,11 +156,9 @@ internal.post('/triggers/app-install', async (c) => {
 internal.post('/scheduler/daily-resolution', async (c) => {
   await c.req.json<TaskRequest>().catch(() => undefined);
   try {
-    const result = await resolveDailyCycle(redisRepository, {
-      scope: installationScope(),
-      now: serverNow(),
-      identity: trustedIdentity(),
-    });
+    const ctx = { scope: installationScope(), now: serverNow(), identity: trustedIdentity() };
+    const result = await resolveDailyCycle(redisRepository, ctx);
+    if (result.ok) await syncAllCrewFlair(ctx);
     if (!result.ok) {
       console.error('[civic] scheduled resolution failed', result.error);
       return c.json<TaskResponse>({ status: 'error', message: result.error }, 500);
