@@ -6,9 +6,10 @@ All audio assets are bundled under `public/audio/`. The runtime registry is `AUD
 
 - `audio/ambient/<incident-id>.ogg` — **70 distinct ambient beds**, one per incident.
 - `audio/sfx/<effect-kind>.ogg` — **23 reusable recorded effect assets**.
-- `audio/voice/<incident-id>-<phase>.mp3` — **560 recorded voice lines**: 70 incidents × 8 lifecycle phases.
+- `audio/voice/incidents/<incident-id>.mp3` — **70 incident announcements**, one per incident. Each one is the full incident: name, district, what is happening and what is needed.
+- `audio/voice/generic/<phase>.mp3` — **8 shared step lines**, one per step (dispatch, arrival, work, containment, resolution, …). They name no incident, place or severity, so they fit every incident.
 
-Total bundled size is about **8.8 MB**.
+Total bundled size is about **11 MB**.
 
 ## Sources and licences
 
@@ -30,14 +31,23 @@ The generated files are original transformations of those clips; no arbitrary mu
 
 ### Voice recordings
 
-The 560 voice files were generated from the exact dispatcher scripts in `voiceLineFor()` using Google Translate's TTS endpoint during asset preparation. They are real spoken MP3 recordings, not beeps, and each line contains the incident name, district, grid coordinates, severity, hazard and phase instruction.
+All 78 voice files are recorded with the CMU Flite voice `slt` built into `ffmpeg`, which is free for commercial use. The text comes from `incidentAnnouncementFor()` and `GENERIC_VOICE_LINES` in `src/shared/audio.ts`.
 
-**Licence caveat:** Google Translate TTS is an unofficial endpoint and is not a licensed commercial voice-over service. These files are suitable for this hackathon prototype. For a public commercial release, replace them with voice files from a licensed TTS provider and drop them into the same `public/audio/voice/` paths — no code changes are needed.
+To re-record everything (for example after changing an incident description):
+
+```sh
+npx tsx tools/voice-manifest.ts --generate
+```
+
+To use a different voice (a voice actor or a licensed TTS service), record the text in `tools/voice-manifest/manifest.csv` and save each file under the same name. No code changes are needed.
 
 ## Playback behaviour
 
 - Files are decoded lazily on first use and cached per URL.
 - On resolution/failure, all active incident audio is stopped.
 - The selected incident is mixed louder; distant incidents are quieter.
-- Captions always mirror the spoken line, even when TTS/voice files are unavailable.
+- **Which voice plays** (`voiceClipFor` in `src/shared/audio.ts`): when an incident appears, its own full announcement plays. Every later step plays the shared line for that step. Severity and grid square change during play, so they are never recorded; the caption shows them live.
+- **One voice at a time** (`src/client/voiceQueue.ts`): lines queue like a dispatch radio, urgent phases first (failure, escalation, resolution, arrival), one unspoken line per incident, stale routine lines dropped.
+- Captions always show the live line (name, district, grid, severity) when it goes on air, even when the voice is muted or a recording is missing.
+- List every voice line and see which are missing with `npx tsx tools/voice-manifest.ts`.
 - Independent channel controls: ambient, effects, voice, music.
