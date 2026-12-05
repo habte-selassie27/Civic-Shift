@@ -2,7 +2,7 @@
 
 **One city. One crisis. One community deciding its future.**
 
-CIVIC SHIFT is a cooperative daily emergency-response strategy game that runs inside a Reddit Devvit Interactive Post. Each day the whole community faces one crisis in a shared isometric town. Every signed-in player gets one dispatch and one community-directive vote. The server resolves the day deterministically, the town visibly changes, and the daily report explains exactly what caused what.
+CIVIC SHIFT is a cooperative daily emergency-response strategy game that runs inside a Reddit Devvit Interactive Post. Each day the whole community faces one crisis in a shared isometric town. Signed-in players can dispatch as often as their action points allow and change their community-directive vote at any time. The server resolves the day deterministically, the town visibly changes, and the daily report explains exactly what caused what.
 
 ## Operations transformation (v2)
 
@@ -109,22 +109,24 @@ Implemented previews:
 
 The previews keep the city's current time of day and weather, so they never turn a daylight city into a dark storm night. Selecting a preview leaves the camera **exactly where it was in the normal map** — no auto-focus or zoom jump. The incident simply appears at its real city location. Choosing **Preview incident** again restores the normal view. All previews are synthetic in-memory states and never change the shared community challenge.
 
+On **QA installs only**, exiting a preview persists that incident into the live town as a real target with its own mission, so you can inspect it, dispatch crews and repair it even when it is not one of today's ten incidents. Only one untouched QA target is kept at a time (a new pin replaces the previous one); targets you have actually worked on stay. **Clear QA target** removes an untouched one, and **QA reset** clears them all. Production installs always show exactly today's ten incidents when the preview is closed.
+
 The visuals are layered rather than icon-based: fires have flame cores, embers, heat haze, flickering light, smoke plumes, soot, glowing windows, hazard perimeters, cones and responding fire engines; water incidents have depth gradients, foam, ripples, flow streaks and wet building edges; structural incidents have branching cracks, dust and debris. Effects are deliberately exaggerated so incidents stay readable from a city-wide view, and every active incident carries a floating label showing **what is happening and where** (title, district and tile). Incidents that sit at map edges or behind buildings — bridge pier scour, storm drain blockage, basement flooding, transit tunnel seepage and warehouse fire — use an even larger on-world footprint plus a tall pulsing beacon so they stay noticeable from anywhere in the 3D city.
 
 ## Incident audio and voice system
 
 - A data-driven registry in `src/shared/audio.ts` covers **all 70 incidents** with a unique sound recipe and a unique hazard phrase.
 - Soundscapes are **original and generated at runtime** with Web Audio: fire crackle, water rush, sprays, drips, sparks, explosions, sirens, radio chatter, alarms, machinery, pumps, collapse rumbles, thunder, wind, rain, hail, crowds, evacuation, engines, glass, steam and beacons. No downloaded assets, licences or network fetches are required inside Devvit.
-- Dispatcher-style voice lines name the incident, exact grid location, severity, hazard and lifecycle phase. They are spoken with the browser's built-in TTS (`speechSynthesis`) when available; **captions always mirror every line** for accessibility and for webviews without TTS.
+- When an incident appears, the dispatcher reads its full announcement: name, district, what is happening and what is needed. Each later step (dispatch, arrival, work, containment, resolution, failure) plays one shared line. Lines play one at a time, like a radio channel. **Captions show every line** with the live grid square and severity, even when the voice is muted.
 - Events are synchronized to authoritative state: activation, escalation, dispatch, vehicle arrival, work, containment, resolution and failure. Audio is stopped on resolution/failure so nothing keeps playing after a crisis ends.
 - Spatial attenuation makes the selected incident the loudest point; distant incidents are quieter. Concurrent layers are capped to prevent chaotic overlap.
 - The **Audio** control in the map caption opens independent volume sliders for **ambient, effects, voice and music**, plus voice and caption toggles. Global mute remains in the top bar.
 - Audio only starts after a user gesture, as required by browser autoplay rules, and pauses when the document is hidden.
-- Real audio assets are bundled: 70 distinct ambient beds, 23 recorded effect assets and 560 recorded voice lines. See `AUDIO_ASSETS.md` for sources, licences and the replaceable voice-file caveat.
+- Real audio assets are bundled: 70 distinct ambient beds, 23 recorded effect assets 70 incident announcements and 8 shared step lines. See `AUDIO_ASSETS.md` for sources, licences and how to re-record the voice.
 
 ## QA unlimited-action mode
 
-For playtesting, installations whose trusted server-side scope is `sub:civic_shift_dev` (or a local install) get **unlimited actions**: no 3-AP daily budget, no one-dispatch/one-vote-per-day quota, no once-per-day role tool, no mission-stage or arrived-unit requirement for work/repair, and resource pools clamped at zero instead of blocking an action. The HUD shows `AP ∞` and a `QA · unlimited` pill. Duplicate *idempotency keys* are still rejected, so a double-click cannot accidentally submit the same action twice. Add another test scope to `QA_SCOPES` in `src/shared/testing.ts` if needed. Production installations keep the original daily fairness rules.
+For playtesting, installations whose trusted server-side scope is `sub:civic_shift_dev` (or a local install) get **unlimited actions**: no 3-AP daily budget, no one-dispatch/one-vote-per-day quota, no once-per-day role tool, no mission-stage order for work/repair (a crew must still be on scene: fixes always come from responders who arrived), and resource pools clamped at zero instead of blocking an action. The HUD shows `AP ∞` and a `QA · unlimited` pill. Duplicate *idempotency keys* are still rejected, so a double-click cannot accidentally submit the same action twice. Add another test scope to `QA_SCOPES` in `src/shared/testing.ts` if needed. Production installations keep the original daily fairness rules.
 
 ## Focused operations UI
 
@@ -155,7 +157,7 @@ District chips on the mission board focus the camera; the city inspector shows r
 
 - The town belongs to the subreddit installation. Separate installations never share state.
 - Player identity comes only from trusted Devvit server context — never from the browser.
-- The shared resource pool creates real scarcity: your one dispatch competes with everyone else's choices.
+- The shared resource pool creates real scarcity: your dispatches compete with everyone else's choices.
 - The community directive vote has a mechanical effect (+2 effective units for matching incidents), so discussion in comments has something real to argue about.
 - Comments are a discussion layer only; the game never parses comment text as commands and never rewards comment spam.
 
@@ -163,7 +165,7 @@ District chips on the mission board focus the camera; the city inspector shows r
 
 1. Open today's Interactive Post. The inline first screen already shows the crisis and community status.
 2. Read the briefing and inspect the isometric city. Every incident shows severity, required resource and committed units.
-3. Select an incident and dispatch the matching resource. You have **one dispatch per day**; the resource comes from the shared pool.
+3. Select an incident and dispatch the matching resource. The resource comes from the shared pool.
 4. Cast **one community directive vote**. The winning directive changes resolution.
 5. When the UTC day rolls over, the cycle resolves once. See stabilized / contained / unresolved outcomes, cause-and-effect chains, city metric changes and tomorrow's challenge.
 6. Return tomorrow. Streaks, contribution history, achievements and standings are server-owned.
@@ -184,7 +186,7 @@ Each dispatch commits **1–3 units** from the shared pool and chooses an **oper
 - **Fortify** — +1 effective on power, water, infrastructure and weather incidents.
 - **Restore** — +1 effective on supply and communications incidents.
 
-You still get one dispatch per day, but how much you commit and which doctrine you use are real, server-validated decisions. Leftover units remain in the pool for other players.
+You can dispatch as often as your action points allow, but how much you commit and which doctrine you use are real, server-validated decisions. Leftover units remain in the pool for other players.
 
 Every incident declares a resource type, a partial-success threshold and a full-success threshold. Some incidents depend on another being fully stabilized first, granting a +1 route bonus. Storm, rain and heat weather modify specific incident types. There is no free municipal capacity: an incident only stabilizes if responders commit units. Every dispatch path — deploy, rescue, fortify and restore — spends from the shared pool, and incidents nobody engages harden by −1 capacity every 20 minutes (max −3). Engagement stops that clock, so a long shift is never punished for taking time. The shared pool is sized to the day's combined demand, while one responder can spend at most nine units a day (three action points x three effort), so multi-incident days genuinely need several people.
 
@@ -230,7 +232,7 @@ The city renderer is generated from authoritative game state: incident markers, 
 - One authoritative town JSON blob per installation, plus a player hash and a leaderboard sorted set.
 - All mutations use a Redis `WATCH` / `MULTI` / `EXEC` transaction with a version check and bounded retry. Two players racing for the final unit cannot both spend it.
 - Idempotency keys are recorded inside the same transaction. Replays return `DUPLICATE_ACTION`.
-- One dispatch and one vote per player per day, enforced server-side.
+- Repeat dispatches and vote changes are allowed; action points and shared resources are the server-enforced budget.
 - Runtime validation of every persisted object and every client payload; malformed data falls back safely instead of crashing.
 - Scores, streaks, resources, community totals and leaderboard ranking are all server-authoritative. Client timestamps are ignored.
 - Post data is limited to non-sensitive metadata; secrets are never placed in the client bundle.
