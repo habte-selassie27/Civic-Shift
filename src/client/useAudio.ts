@@ -264,7 +264,7 @@ export const useAudio = () => {
   const voiceBusRef = useRef<GainNode | null>(null);
   const musicGainRef = useRef<GainNode | null>(null);
   const bufferCacheRef = useRef<Map<string, AudioBuffer | null>>(new Map());
-  const incidentAmbientRef = useRef<{ id: string; stop: () => void; gain: GainNode } | null>(null);
+  const incidentAmbientRef = useRef<{ id: string; stop: () => void; gain: GainNode; level: number } | null>(null);
   const activeEffectsRef = useRef<Map<string, Set<() => void>>>(new Map());
   const utterancesRef = useRef<Map<string, SpeechSynthesisUtterance>>(new Map());
   const captionTimersRef = useRef<number[]>([]);
@@ -330,6 +330,24 @@ export const useAudio = () => {
       nodes.gain.gain.cancelScheduledValues(ctx.currentTime);
       nodes.gain.gain.setValueAtTime(nodes.gain.gain.value, ctx.currentTime);
       nodes.gain.gain.setTargetAtTime(target, ctx.currentTime, 0.08);
+    }
+    // The effects, voice, music and incident-ambience buses must follow the
+    // master mute/volume too, not just the ambient layers.
+    const now = ctx.currentTime;
+    if (effectsBusRef.current) {
+      effectsBusRef.current.gain.setTargetAtTime(channelsRef.current.effects * currentVolume, now, 0.05);
+    }
+    if (voiceBusRef.current) {
+      voiceBusRef.current.gain.setTargetAtTime(channelsRef.current.voice * currentVolume, now, 0.05);
+    }
+    if (musicGainRef.current) {
+      musicGainRef.current.gain.setTargetAtTime(channelsRef.current.music * currentVolume * 0.07, now, 0.05);
+    }
+    const incidentAmbient = incidentAmbientRef.current;
+    if (incidentAmbient) {
+      incidentAmbient.gain.gain.setTargetAtTime(
+        channelsRef.current.ambient * currentVolume * incidentAmbient.level * 0.5, now, 0.05,
+      );
     }
   }, []);
 
@@ -602,7 +620,7 @@ export const useAudio = () => {
               try { ambientGain.disconnect(); } catch { /* disconnected */ }
               return;
             }
-            incidentAmbientRef.current = { id, stop, gain: ambientGain };
+            incidentAmbientRef.current = { id, stop, gain: ambientGain, level };
             // Keep a stop handle even when the source is not exposed.
             const set = activeEffectsRef.current.get(id) ?? new Set<() => void>();
             set.add(stop);
