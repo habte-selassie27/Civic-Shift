@@ -17,7 +17,7 @@ const METRIC_LABELS: Record<string, string> = {
 
 export const CommunityPanel = ({ view, onVote, busy }: Props) => {
   const canVote =
-    view.status === 'open' && view.player.signedIn && view.directives.myVote === null && !busy;
+    view.status === 'open' && view.player.signedIn && !busy;
   const maxVotes = Math.max(1, ...Object.values(view.directives.votes));
 
   return (
@@ -28,7 +28,7 @@ export const CommunityPanel = ({ view, onVote, busy }: Props) => {
           <span className="card__hint">{view.directives.totalVotes} votes</span>
         </div>
         <p className="card__hint">
-          One vote per player. The winner grants +2 effective units to matching incidents at resolution.
+          Change your vote any time. The winner grants +2 effective units to matching incidents at resolution.
         </p>
         <div className="directive-list">
           {view.directives.options.map((option) => {
