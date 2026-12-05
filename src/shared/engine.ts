@@ -13,6 +13,10 @@ import {
 import { cycleIdFor, dayNumberFor, hashString, nextCycleId, selectScenario } from './daily';
 import { UNLIMITED_ACTION_POINTS, isUnlimitedTestingTown } from './testing';
 import { awardPlayer, newPlayer, pointsForOutcome } from './scoring';
+import { liveFixesFor, liveScoresFor, scoreWork } from './liveScore';
+import { checkPoolSpend } from './poolRules';
+import { activeCrewSizes, checkCrewJoin, crewTotals, crewWinner, type CrewId } from './crews';
+import { addSeasonPoints } from './season';
 import { SCENARIO_BY_ID } from './scenarios';
 import { CHALLENGE_VERSION, dailyChallengeFor, scenarioForChallenge } from './daily';
 import { CITY, DISTRICT_OBJECTIVES, initialCivilianState } from './city';
@@ -24,11 +28,12 @@ import { CITY_GRAPH } from './world/road-graph';
 import {
   doctrineMatches,
   missionUnitType,
+  supportUnitType,
   roleActionPoints,
   roleCapacityBonus,
   roleForXp,
 } from './types';
-import type { CityUnit, ConstructionStage, Mission, OperationInput, ResourceType } from './types';
+import type { CityUnit, ConstructionStage, Mission, OperationInput, ResourceType, Vehicle } from './types';
 import type {
   Contribution,
   CycleState,
@@ -68,7 +73,14 @@ export type EngineError =
   | 'INTERNAL_ERROR'
   | 'UNIT_UNAVAILABLE'
   | 'UNIT_INCOMPATIBLE'
-  | 'NO_ROUTE';
+  | 'NO_ROUTE'
+  | 'NEED_EXCEEDED'
+  | 'POOL_SHARE_USED'
+  | 'RESERVE_PROTECTED'
+  | 'CREW_FULL'
+  | 'CREW_LOCKED'
+  | 'RUSH_OVER'
+  | 'RUSH_NOT_STARTED';
 
 export const ERROR_MESSAGES: Record<EngineError, string> = {
   UNAUTHENTICATED: 'Sign in to Reddit to take today’s shift.',
@@ -76,7 +88,7 @@ export const ERROR_MESSAGES: Record<EngineError, string> = {
   CYCLE_CLOSED: 'Today’s shift has closed. Check the daily report.',
   INCIDENT_NOT_FOUND: 'That incident is not part of today’s crisis.',
   INVALID_ACTION: 'That response does not match this incident.',
-  ACTION_LIMIT_REACHED: 'You have already made your dispatch today.',
+  ACTION_LIMIT_REACHED: 'You have no action points left today.',
   INSUFFICIENT_RESOURCES: 'The community has no units of that resource left.',
   INCIDENT_FULLY_COMMITTED: 'That incident already has enough crews assigned.',
   DUPLICATE_ACTION: 'That action has already been recorded.',
@@ -86,6 +98,13 @@ export const ERROR_MESSAGES: Record<EngineError, string> = {
   UNIT_UNAVAILABLE: 'No available unit of that type. The selected unit is already dispatched, returning, or disabled.',
   UNIT_INCOMPATIBLE: 'That unit is not compatible with this incident. Choose a matching unit type.',
   NO_ROUTE: 'No valid road route exists — a road or bridge is blocked. Clear the closure or choose another target.',
+  NEED_EXCEEDED: 'That is more units than this incident still needs. Send fewer, so nothing is wasted.',
+  POOL_SHARE_USED: 'You have used your fair share of that resource today. The rest is for other responders.',
+  RESERVE_PROTECTED: 'The last of that resource is held in reserve for High and Critical incidents.',
+  CREW_FULL: 'That crew is full for now. Join a smaller crew to keep the competition fair.',
+  CREW_LOCKED: 'You can change crew once a day, and only before you score. Your points today stay with your crew.',
+  RUSH_OVER: 'Your Daily Rush time is up. Your result is recorded; a new rush opens tomorrow.',
+  RUSH_NOT_STARTED: 'Start today’s Daily Rush first.',
 };
 
 export type EngineResult<T> =
@@ -119,6 +138,64 @@ export const cycleResourcesFor = (scenario: ScenarioDefinition): ResourcePool =>
 };
 
 const emptyMetrics = (): TownMetrics => ({ ...BASE_METRICS });
+
+/** Bumped when daily pool sizing changes; see the one-time top-up in service.ts. */
+export const POOL_VERSION = 2;
+
+/** The day's starting pool: enough for today's incidents if nothing is wasted. */
+export const poolStartFor = (town: TownState): ResourcePool => {
+  const scenario = getScenario(town);
+  return scenario ? cycleResourcesFor(scenario) : { ...town.resources };
+};
+
+/** What a player has spent of each resource today. */
+export const poolSpentBy = (town: TownState, playerKey: string): ResourcePool => {
+  const spent = emptyResources();
+  for (const contribution of town.contributions) {
+    if (contribution.playerKey !== playerKey) continue;
+    spent[contribution.resource] += contribution.poolSpend ?? unitsOf(contribution);
+  }
+  return spent;
+};
+
+/** Units an incident still needs after landed work and crews already on the way. */
+export const outstandingNeedFor = (
+  town: { readonly vehicles?: readonly Vehicle[] | undefined },
+  incident: Pick<IncidentDefinition, 'id' | 'demand'>,
+  mission: Mission | undefined,
+): number => {
+  if (!mission) return incident.demand;
+  if (mission.completed) return 0;
+  const pending = (town.vehicles ?? [])
+    .filter((vehicle) => vehicle.incidentId === incident.id && (vehicle.phase === 'outbound' || vehicle.phase === 'working'))
+    .reduce((sum, vehicle) => sum + Math.max(1, vehicle.units), 0);
+  return Math.max(0, incident.demand - mission.workUnits - mission.repairUnits - pending);
+};
+
+/** High and Critical incidents, and any that hardened, may use the reserve. */
+export const isPriorityIncident = (incident: Pick<IncidentDefinition, 'severity'>, mission: Mission | undefined): boolean =>
+  incident.severity === 'high' || incident.severity === 'critical' || (mission?.evolution ?? 0) > 0;
+
+/** Fair-use check for any spend from the shared pool (QA installs skip it). */
+const guardPool = (
+  town: TownState,
+  playerKey: string,
+  resource: ResourceType,
+  amount: number,
+  target: { readonly incident: IncidentDefinition; readonly mission: Mission | undefined; readonly dispatch: boolean } | null,
+): EngineError | null => {
+  if (isUnlimitedTestingTown(town)) return null;
+  return checkPoolSpend({
+    resource,
+    amount,
+    available: town.resources[resource],
+    start: poolStartFor(town),
+    // A Daily Rush is solo: the whole pool is yours, so no fair-share cap.
+    spentByPlayer: town.rush ? 0 : poolSpentBy(town, playerKey)[resource],
+    outstanding: target?.dispatch ? outstandingNeedFor(town, target.incident, target.mission) : null,
+    priority: target ? isPriorityIncident(target.incident, target.mission) : false,
+  });
+};
 
 export const unitsOf = (contribution: Contribution): number =>
   contribution.units ?? 1;
@@ -277,6 +354,8 @@ export const createTown = (
     evolutionLevel: 0,
     evolutionLog: [],
     extraIncidents: [],
+    scoreEvents: [],
+    poolVersion: POOL_VERSION,
     civilianState: initialCivilianState(),
     roadStates: {},
     lastReport: null,
@@ -319,7 +398,8 @@ export const createDailyTown = (
     cycle,
     challenge,
     metrics: emptyMetrics(),
-    resources: { ...challengeScenario.resources },
+    // Sized to today's ten incidents: enough to fix them all if nothing is wasted.
+    resources: cycleResourcesFor(challengeScenario),
     modifiers: [],
     milestones: [],
     consecutiveSuccessfulDays: 0,
@@ -332,6 +412,8 @@ export const createDailyTown = (
     evolutionLevel: 0,
     evolutionLog: [],
     extraIncidents: [],
+    scoreEvents: [],
+    poolVersion: POOL_VERSION,
     civilianState: initialCivilianState(),
     roadStates: {},
     lastReport: null,
@@ -349,10 +431,14 @@ export const getScenario = (town: TownState): ScenarioDefinition | null => {
   return SCENARIO_BY_ID.get(town.cycle.scenarioId) ?? null;
 };
 
-const hasContributionBy = (town: TownState, playerKey: string): boolean =>
-  town.contributions.some(
-    (c) => c.playerKey === playerKey && c.source !== 'operation',
-  );
+/** Extra incidents (evolution + QA targets) are first-class operation targets. */
+const incidentForId = (
+  town: TownState,
+  scenario: ScenarioDefinition,
+  incidentId: string,
+): IncidentDefinition | undefined =>
+  scenario.incidents.find((item) => item.id === incidentId)
+  ?? town.extraIncidents.find((item) => item.id === incidentId);
 
 const hasIdempotencyKey = (town: TownState, key: string): boolean =>
   town.actionKeys.includes(key);
@@ -405,15 +491,13 @@ export const validateDispatch = (
   if (hasIdempotencyKey(town, input.idempotencyKey)) {
     return { ok: false, error: 'DUPLICATE_ACTION' };
   }
-  if (!unlimited && hasContributionBy(town, identity.playerKey)) {
-    return { ok: false, error: 'ACTION_LIMIT_REACHED' };
-  }
-  if (town.resources[input.resource] < input.effort && !unlimited) {
-    return { ok: false, error: 'INSUFFICIENT_RESOURCES' };
-  }
   if (!unlimited && committedFor(town, incident.id) >= quotaCap(incident)) {
     return { ok: false, error: 'INCIDENT_FULLY_COMMITTED' };
   }
+  const poolError = guardPool(town, identity.playerKey, input.resource, input.effort, {
+    incident, mission: town.missions.find((item) => item.incidentId === incident.id), dispatch: false,
+  });
+  if (poolError) return { ok: false, error: poolError };
   // Ignore client clocks entirely; only server time can close a cycle.
   if (cycleIdFor(now) !== town.cycle.id) return { ok: false, error: 'CYCLE_CLOSED' };
   return { ok: true, value: scenario };
@@ -504,11 +588,43 @@ export const validateVote = (
   if (hasIdempotencyKey(town, input.idempotencyKey)) {
     return { ok: false, error: 'DUPLICATE_ACTION' };
   }
-  if (!isUnlimitedTestingTown(town) && town.cycle.voterKeys.includes(identity.playerKey)) {
-    return { ok: false, error: 'ALREADY_VOTED' };
-  }
   if (cycleIdFor(now) !== town.cycle.id) return { ok: false, error: 'CYCLE_CLOSED' };
   return { ok: true, value: scenario };
+};
+
+/**
+ * Join or switch crew. Balancing keeps crews close in size; a player may
+ * change once a day and only before scoring, so points never move sides.
+ * QA installs may switch freely for testing.
+ */
+export const applyCrewJoin = (
+  snapshot: GameSnapshot,
+  crew: CrewId,
+  identity: TrustedIdentity,
+  now: Date,
+): EngineResult<GameSnapshot> => {
+  const next = clone(snapshot);
+  const cycleId = next.town.cycle.id;
+  const player = next.players[identity.playerKey] ?? newPlayer(identity.playerKey, identity.username);
+  const current = player.crew ?? null;
+  if (current === crew) return { ok: true, value: next };
+  if (!isUnlimitedTestingTown(next.town)) {
+    const error = checkCrewJoin({
+      crew,
+      current,
+      changedToday: player.crewChangedCycle === cycleId,
+      scoredToday: (liveScoresFor(next.town).get(identity.playerKey) ?? 0) > 0,
+      sizes: activeCrewSizes(Object.values(next.players), cycleId, identity.playerKey),
+    });
+    if (error) return { ok: false, error };
+  }
+  player.crew = crew;
+  player.crewJoinedCycle = cycleId;
+  player.crewChangedCycle = cycleId;
+  player.username = identity.username;
+  next.players[identity.playerKey] = player;
+  next.town.updatedAt = now.toISOString();
+  return { ok: true, value: next };
 };
 
 export const applyVote = (
@@ -520,6 +636,11 @@ export const applyVote = (
   const validated = validateVote(snapshot, input, identity, now);
   if (!validated.ok) return validated;
   const next = clone(snapshot);
+  // Votes can be changed freely: only the player's latest choice counts.
+  const previous = next.town.cycle.voterChoices[identity.playerKey];
+  if (previous) {
+    next.town.cycle.votes[previous] = Math.max(0, (next.town.cycle.votes[previous] ?? 0) - 1);
+  }
   const current = next.town.cycle.votes[input.directiveId] ?? 0;
   next.town.cycle.votes[input.directiveId] = current + 1;
   if (!next.town.cycle.voterKeys.includes(identity.playerKey)) {
@@ -590,7 +711,8 @@ export const availableActionPoints = (
   cycleId: string,
   town?: TownState,
 ): number => {
-  if (town && isUnlimitedTestingTown(town)) return UNLIMITED_ACTION_POINTS;
+  // QA installs and Daily Rush towns (a solo, timed race) have no AP budget.
+  if (town && (isUnlimitedTestingTown(town) || town.rush)) return UNLIMITED_ACTION_POINTS;
   return player.lastActionCycle === cycleId
     ? player.actionPoints
     : roleActionPoints(player.role, cycleId, player.lastActionCycle);
@@ -645,19 +767,39 @@ export const evolutionLevelFor = (cycle: CycleState, now: Date): number => {
   return Math.min(3, Math.floor(elapsed / EVOLUTION_INTERVAL_MS));
 };
 
+const EVOLUTION_IDS: ReadonlySet<string> = new Set(EVOLUTION_POOL.map((incident) => incident.id));
+
+/** Secondary incidents an older build spawned that nobody has worked on yet. */
+const strayEvolutionIncidents = (town: TownState): string[] =>
+  town.extraIncidents
+    .filter((incident) => EVOLUTION_IDS.has(incident.id))
+    .filter((incident) => {
+      const mission = town.missions.find((item) => item.incidentId === incident.id);
+      return (mission?.workUnits ?? 0) === 0
+        && (mission?.repairUnits ?? 0) === 0
+        && !town.vehicles.some((vehicle) => vehicle.incidentId === incident.id)
+        && !town.contributions.some((item) => item.incidentId === incident.id);
+    })
+    .map((incident) => incident.id);
+
 /**
  * Deterministic mid-cycle evolution. Each new level hardens one unresolved
- * incident; levels 1 and 2 also spawn a documented secondary incident.
+ * incident. It never adds incidents: a shift is exactly its ten incidents.
  */
 export const evolveCity = (
   snapshot: GameSnapshot,
   now: Date,
 ): { readonly snapshot: GameSnapshot; readonly changed: boolean } => {
   const level = evolutionLevelFor(snapshot.town.cycle, now);
-  if (level <= snapshot.town.evolutionLevel) return { snapshot, changed: false };
+  const strays = strayEvolutionIncidents(snapshot.town);
+  if (level <= snapshot.town.evolutionLevel && strays.length === 0) return { snapshot, changed: false };
   const next = clone(snapshot);
   const town = next.town;
   const log = [...town.evolutionLog];
+  if (strays.length > 0) {
+    town.extraIncidents = town.extraIncidents.filter((incident) => !strays.includes(incident.id));
+    town.missions = town.missions.filter((mission) => !strays.includes(mission.incidentId));
+  }
 
   for (let step = town.evolutionLevel + 1; step <= level; step += 1) {
     const unresolved = town.missions.filter(
@@ -668,17 +810,9 @@ export const evolveCity = (
       target.evolution += 1;
       log.push(`Evolution ${step}: ${target.title} hardened (+1 required capacity).`);
     }
-    if ((step === 1 || step === 2) && !town.extraIncidents.some((incident) => incident.id === EVOLUTION_POOL[step - 1]?.id)) {
-      const template = EVOLUTION_POOL[step - 1];
-      if (template) {
-        town.extraIncidents.push(template);
-        town.missions.push(missionForIncident(template));
-        log.push(`Evolution ${step}: ${template.title} appeared in ${template.district}.`);
-      }
-    }
   }
 
-  town.evolutionLevel = level;
+  town.evolutionLevel = Math.max(town.evolutionLevel, level);
   town.evolutionLog = log.slice(-12);
   town.updatedAt = now.toISOString();
   return { snapshot: next, changed: true };
@@ -695,6 +829,11 @@ export const validateOperation = (
   if (town.cycle.id !== input.cycleId) return { ok: false, error: 'CYCLE_NOT_FOUND' };
   if (town.cycle.status !== 'open' || cycleIdFor(now) !== town.cycle.id) {
     return { ok: false, error: 'CYCLE_CLOSED' };
+  }
+  // A Daily Rush town belongs to one player and closes when its time is up.
+  if (town.rush) {
+    if (town.rush.playerKey !== identity.playerKey) return { ok: false, error: 'UNAUTHENTICATED' };
+    if (now.getTime() >= Date.parse(town.rush.endsAt)) return { ok: false, error: 'RUSH_OVER' };
   }
   const scenario = getScenario(town);
   if (!scenario) return { ok: false, error: 'CYCLE_NOT_FOUND' };
@@ -731,8 +870,9 @@ export const validateOperation = (
     const state = town.roadStates[input.roadKey];
     if (input.action === 'open-road' && !state?.blocked) return { ok: false, error: 'INVALID_ACTION' };
     if (input.action === 'close-road' && state?.blocked) return { ok: false, error: 'INVALID_ACTION' };
-    if (!unlimited && input.action === 'repair-road' && town.resources.kit < 1) {
-      return { ok: false, error: 'INSUFFICIENT_RESOURCES' };
+    if (input.action === 'repair-road') {
+      const poolError = guardPool(town, identity.playerKey, 'kit', 1, null);
+      if (poolError) return { ok: false, error: poolError };
     }
     return { ok: true, value: scenario };
   }
@@ -748,7 +888,8 @@ export const validateOperation = (
     const building = BUILDING_BY_ID.get(input.buildingId);
     if (!building) return { ok: false, error: 'INCIDENT_NOT_FOUND' };
     if (input.action === 'repair-building') {
-      if (!unlimited && town.resources.kit < 1) return { ok: false, error: 'INSUFFICIENT_RESOURCES' };
+      const poolError = guardPool(town, identity.playerKey, 'kit', 1, null);
+      if (poolError) return { ok: false, error: poolError };
       if (!town.buildingStates[building.id]?.surveyed) {
         return { ok: false, error: 'INVALID_ACTION' };
       }
@@ -763,7 +904,7 @@ export const validateOperation = (
 
   const mission = town.missions.find((item) => item.id === input.missionId);
   if (!mission) return { ok: false, error: 'INCIDENT_NOT_FOUND' };
-  const incident = scenario.incidents.find((item) => item.id === mission.incidentId);
+  const incident = incidentForId(town, scenario, mission.incidentId);
   if (!incident) return { ok: false, error: 'INCIDENT_NOT_FOUND' };
 
   if (!unlimited && input.action === 'inspect' && mission.stage !== 'locate') {
@@ -772,34 +913,66 @@ export const validateOperation = (
   const isVehicleAction = input.action === 'deploy' || input.action === 'rescue' || input.action === 'fortify' || input.action === 'restore';
   if (input.action === 'deploy' || input.action === 'rescue' || input.action === 'fortify' || input.action === 'restore') {
     if (!unlimited && input.action === 'deploy' && mission.stage !== 'deploy') return { ok: false, error: 'INVALID_ACTION' };
+    // Support operations are carried out by a real crew; there is no remote fix.
+    if (input.action !== 'deploy' && input.vehicleId === undefined) return { ok: false, error: 'UNIT_UNAVAILABLE' };
     if (!Number.isInteger(input.effort) || input.effort < 1 || input.effort > 3) {
       return { ok: false, error: 'INVALID_ACTION' };
     }
-    // Every dispatch path draws from the same shared pool.
-    if (!unlimited && town.resources[incident.resource] < input.effort) {
-      return { ok: false, error: 'INSUFFICIENT_RESOURCES' };
-    }
+    // Every dispatch path draws from the same shared pool, fairly.
+    const poolError = guardPool(town, identity.playerKey, incident.resource, input.effort, { incident, mission, dispatch: true });
+    if (poolError) return { ok: false, error: poolError };
   }
   void isVehicleAction;
-  const arrived = town.units.some(
-    (unit) =>
-      unit.missionId === mission.id &&
-      (unit.ownerKey === identity.playerKey || input.action === 'repair') &&
-      Date.parse(unit.etaAt) <= now.getTime(),
+  // Work needs your own legacy unit or any fleet crew; repair accepts anyone's.
+  const arrived = crewOnScene(
+    town,
+    mission.id,
+    mission.incidentId,
+    now.getTime(),
+    input.action === 'repair' ? undefined : identity.playerKey,
   );
-  if (!unlimited && input.action === 'work') {
-    if (mission.stage !== 'stabilize') return { ok: false, error: 'INVALID_ACTION' };
+  if (input.action === 'work' || input.action === 'repair') {
+    // Every mode, QA included: no crew on scene, no fix.
     if (!arrived) return { ok: false, error: 'INVALID_ACTION' };
+  }
+  if (!unlimited && input.action === 'work' && mission.stage !== 'stabilize') {
+    return { ok: false, error: 'INVALID_ACTION' };
   }
   if (!unlimited && input.action === 'repair') {
     if (mission.stage !== 'repair') return { ok: false, error: 'INVALID_ACTION' };
-    if (!arrived) return { ok: false, error: 'INVALID_ACTION' };
-    if (town.resources.kit < 1) return { ok: false, error: 'INSUFFICIENT_RESOURCES' };
+    const poolError = guardPool(town, identity.playerKey, 'kit', 1, { incident, mission, dispatch: false });
+    if (poolError) return { ok: false, error: poolError };
   }
-  // QA: repair/work can run immediately without an arrived unit or a specific
-  // mission stage, so the whole action chain can be exercised in one session.
+  // QA still skips stage order and repair-kit cost so the chain can be
+  // exercised quickly, but never the crew-on-scene requirement.
   return { ok: true, value: scenario };
 };
+
+/**
+ * Is a crew physically at this incident? Counts legacy units that have
+ * arrived and fleet vehicles that have reached the scene (working, or past
+ * their arrival time but not yet settled). Work and repair need one in every
+ * mode: fixes come from crews on scene, never from a button alone.
+ */
+export const crewOnScene = (
+  town: { readonly units: readonly CityUnit[]; readonly vehicles?: readonly Vehicle[] | undefined },
+  missionId: string,
+  incidentId: string,
+  nowMs: number,
+  ownerKey?: string,
+): boolean =>
+  town.units.some(
+    (unit) =>
+      unit.missionId === missionId &&
+      (ownerKey === undefined || unit.ownerKey === ownerKey) &&
+      Date.parse(unit.etaAt) <= nowMs,
+  ) ||
+  (town.vehicles ?? []).some((vehicle) => {
+    if (vehicle.assignedMission !== missionId && vehicle.incidentId !== incidentId) return false;
+    if (vehicle.phase === 'working') return true;
+    if (vehicle.phase !== 'outbound' || !vehicle.departedAt) return false;
+    return Date.parse(vehicle.departedAt) + vehicle.travelDurationMs <= nowMs;
+  });
 
 export const applyOperation = (
   snapshot: GameSnapshot,
@@ -818,7 +991,7 @@ export const applyOperation = (
   const scenario = validated.value;
   const mission = next.town.missions.find((item) => item.id === input.missionId);
   const incident = mission
-    ? scenario.incidents.find((item) => item.id === mission.incidentId)
+    ? incidentForId(next.town, scenario, mission.incidentId)
     : undefined;
 
   const playerKey = identity.playerKey;
@@ -979,6 +1152,9 @@ export const applyOperation = (
   /** Units actually taken from the shared pool by this action. */
   let creditedPoolSpend = 0;
 
+  // Live credit for direct on-scene work is measured against this.
+  const progressBefore = mission.workUnits + mission.repairUnits;
+  const wasCompleted = mission.completed;
   if (input.action === 'inspect') {
     markObjective(0);
     mission.stage = 'deploy';
@@ -998,6 +1174,7 @@ export const applyOperation = (
         operationId: `op-${input.idempotencyKey}`.slice(0, 64),
         ownerKey: playerKey,
         nowMs: now.getTime(),
+        units: input.effort + (player.role === 'Logistics Coordinator' ? 1 : 0),
       },
       CITY_GRAPH,
     );
@@ -1007,12 +1184,6 @@ export const applyOperation = (
           : validation.error === 'NO_ROUTE' ? 'NO_ROUTE'
             : 'UNIT_UNAVAILABLE';
       return { ok: false, error: code };
-    }
-    // Incident-specific action flavour for consequences.
-    const dispatched = next.town.vehicles.find((v) => v.id === input.vehicleId);
-    if (dispatched) {
-      const idx = next.town.vehicles.indexOf(dispatched);
-      next.town.vehicles[idx] = { ...dispatched, units: input.effort + (player.role === 'Logistics Coordinator' ? 1 : 0) };
     }
     // Consume shared community resources for the operation.
     spendResource(next.town, incident.resource, input.effort);
@@ -1053,10 +1224,10 @@ export const applyOperation = (
     creditedUnits = input.effort;
     creditedPoolSpend = input.effort;
     if (input.vehicleId !== undefined) {
-      const requiredType = action === 'fortify' || action === 'restore' ? 'engineer' : missionUnitType(incident.category);
+      const requiredType = supportUnitType(action, incident.category);
       const validation = applyDispatchVehicle(
         next.town, scenario,
-        { vehicleId: input.vehicleId, missionId: mission.id, incidentId: incident.id, requiredType, action, doctrine: input.doctrine, operationId: `op-${input.idempotencyKey}`.slice(0, 64), ownerKey: playerKey, nowMs: now.getTime(), targetKey: input.buildingId ?? input.roadKey, ...(input.buildingId !== undefined ? { destination: buildingDestination(next.town, input.buildingId) } : {}) },
+        { vehicleId: input.vehicleId, missionId: mission.id, incidentId: incident.id, requiredType, action, doctrine: input.doctrine, operationId: `op-${input.idempotencyKey}`.slice(0, 64), ownerKey: playerKey, nowMs: now.getTime(), units: input.effort, targetKey: input.buildingId ?? input.roadKey, ...(input.buildingId !== undefined ? { destination: buildingDestination(next.town, input.buildingId) } : {}) },
         CITY_GRAPH,
       );
       if (!validation.ok) {
@@ -1064,25 +1235,6 @@ export const applyOperation = (
         return { ok: false, error: code };
       }
       settleVehicles(next.town, scenario, now.getTime(), CITY_GRAPH);
-    } else {
-      // Direct consequence (no vehicle chosen): still a real target + outcome.
-      const key = `${incident.tile.x},${incident.tile.y}`;
-      if (action === 'rescue') {
-        const civilians = next.town.civilianState[incident.district];
-        if (civilians) { const moved = Math.min(civilians.atRisk, 4); next.town.civilianState[incident.district] = { ...civilians, atRisk: civilians.atRisk - moved, safety: Math.min(100, civilians.safety + 3) }; }
-        mission.workUnits += input.effort;
-      } else if (action === 'fortify') {
-        const buildingId = `b-${incident.tile.x}-${incident.tile.y}`;
-        const current = next.town.buildingStates[buildingId] ?? { health: 70, condition: 'damaged' as const, surveyed: false };
-        next.town.buildingStates[buildingId] = { ...current, condition: 'restored', health: Math.min(100, current.health + 15) };
-      } else {
-        if (next.town.roadClosures.includes(key)) { next.town.roadClosures = next.town.roadClosures.filter((k) => k !== key); }
-        const rs = next.town.roadStates[key] ?? { health: 70, blocked: false }; rs.blocked = false; next.town.roadStates[key] = rs;
-        next.town.metrics.power = Math.min(100, next.town.metrics.power + 1); next.town.metrics.water = Math.min(100, next.town.metrics.water + 1);
-        mission.workUnits += input.effort;
-      }
-      markObjective(2);
-      if (mission.workUnits + mission.repairUnits >= incident.demand) { mission.completed = true; mission.condition = 'restored'; }
     }
   } else if (input.action === 'work') {
     markObjective(2);
@@ -1119,6 +1271,9 @@ export const applyOperation = (
   );
   if (!mission.contributors.includes(playerKey)) mission.contributors.push(playerKey);
   if (mission.workUnits + mission.repairUnits >= incident.demand) mission.completed = true;
+  if (input.action === 'work' || input.action === 'repair') {
+    scoreWork(next.town, playerKey, incident, mission, progressBefore, wasCompleted, `op:${input.idempotencyKey}`, now.getTime());
+  }
   if (mission.completed) mission.status = 'resolved';
   else if (mission.workUnits >= incident.partialThreshold) mission.status = 'contained';
   else if (mission.startedAt) mission.status = 'active';
@@ -1220,7 +1375,7 @@ export const resolveCycle = (
     }
     if (incident.requires !== undefined && gradeById.get(incident.requires) === 'full') {
       effective += INFRASTRUCTURE_BONUS;
-      const prerequisite = scenario.incidents.find((i) => i.id === incident.requires);
+      const prerequisite = incidentForId(next.town, scenario, incident.requires);
       chains.push(`Stabilizing ${prerequisite?.title ?? 'the prerequisite'} opened a route for ${incident.title} (+${INFRASTRUCTURE_BONUS}).`);
     }
     if (next.town.modifiers.includes('unstable-grid') && incident.resource === 'generator') {
@@ -1368,12 +1523,34 @@ export const resolveCycle = (
     participantCount,
   };
 
+  // Final daily score = live credit earned during the shift + outcome points.
+  for (const [playerKey, live] of liveScoresFor(next.town)) {
+    pointsByPlayer.set(playerKey, (pointsByPlayer.get(playerKey) ?? 0) + live);
+  }
+  const fixesByPlayer = liveFixesFor(next.town);
+  // Crew results for the day, from the same final points.
+  {
+    const totals = crewTotals(pointsByPlayer, (key) => next.players[key]?.crew ?? null);
+    const winner = crewWinner(totals);
+    const champions = winner
+      ? [...pointsByPlayer.entries()]
+        .filter(([key, points]) => points > 0 && next.players[key]?.crew === winner)
+        .map(([key]) => key)
+        .sort()
+      : [];
+    next.town.crewHistory = [
+      { cycleId: next.town.cycle.id, totals, winner, champions },
+      ...(next.town.crewHistory ?? []).filter((day) => day.cycleId !== next.town.cycle.id),
+    ].slice(0, 30);
+  }
+  // The leaderboard is today's: nobody keeps yesterday's score by not playing.
+  next.leaderboard = {};
   for (const [playerKey, points] of pointsByPlayer.entries()) {
     const player = next.players[playerKey];
     if (!player) continue;
     const supports = next.town.contributions.filter((c) => c.playerKey === playerKey);
     const primary = supports[0];
-    const incident = scenario.incidents.find((i) => i.id === primary?.incidentId);
+    const incident = primary ? incidentForId(next.town, scenario, primary.incidentId) : undefined;
     const entry = {
       cycleId: next.town.cycle.id,
       incidentId: primary?.incidentId ?? '',
@@ -1382,9 +1559,12 @@ export const resolveCycle = (
       grade: incident ? (gradeById.get(incident.id) ?? 'unresolved') : ('unresolved' as const),
       points,
     };
-    const resolved = next.town.contributions.filter(
-      (c) => c.playerKey === playerKey && (gradeById.get(c.incidentId) === 'full' || gradeById.get(c.incidentId) === 'partial'),
-    ).length;
+    const resolved = Math.max(
+      fixesByPlayer.get(playerKey) ?? 0,
+      next.town.contributions.filter(
+        (c) => c.playerKey === playerKey && (gradeById.get(c.incidentId) === 'full' || gradeById.get(c.incidentId) === 'partial'),
+      ).length,
+    );
     const awarded = awardPlayer(player, points, next.town.cycle.id, entry);
     awarded.dailyScore = points;
     awarded.dailyResolved = resolved;
@@ -1398,7 +1578,7 @@ export const resolveCycle = (
   for (const support of next.town.contributions) {
     const player = next.players[support.playerKey];
     if (!player || pointsByPlayer.has(support.playerKey)) continue;
-    const incident = scenario.incidents.find((i) => i.id === support.incidentId);
+    const incident = incidentForId(next.town, scenario, support.incidentId);
     const updated = awardPlayer(player, 0, next.town.cycle.id, {
       cycleId: next.town.cycle.id,
       incidentId: support.incidentId,
@@ -1416,6 +1596,23 @@ export const resolveCycle = (
     next.leaderboard[support.playerKey] = 0;
   }
 
+  // Weekly season: the day's final city points plus the day's Daily Rush score.
+  const dayId = next.town.cycle.id;
+  const seasonPoints = new Map<string, { username: string; points: number }>();
+  for (const [playerKey, points] of pointsByPlayer) {
+    const username = next.players[playerKey]?.username;
+    if (username) seasonPoints.set(playerKey, { username, points });
+  }
+  for (const result of Object.values(next.town.rushResults ?? {})) {
+    if (result.cycleId !== dayId) continue;
+    const entry = seasonPoints.get(result.playerKey) ?? { username: result.username, points: 0 };
+    seasonPoints.set(result.playerKey, { ...entry, points: entry.points + result.score });
+  }
+  for (const [playerKey, { username, points }] of seasonPoints) {
+    const player = next.players[playerKey] ?? newPlayer(playerKey, username);
+    next.players[playerKey] = addSeasonPoints(player, dayId, points);
+  }
+
   next.town.history = [
     {
       cycleId: next.town.cycle.id,
@@ -1429,6 +1626,7 @@ export const resolveCycle = (
     ...next.town.history,
   ].slice(0, 30);
   next.town.contributions = [];
+  next.town.scoreEvents = [];
   next.town.actionKeys = [];
 
   // Keep the resolved cycle intact with its report. The next cycle is opened
@@ -1481,7 +1679,7 @@ export const advanceCycle = (
   };
   next.town.cycle = cycle;
   next.town.challenge = challenge;
-  next.town.resources = challenge ? { ...challengeScenario.resources } : cycleResourcesFor(selection.scenario);
+  next.town.resources = cycleResourcesFor(challenge ? challengeScenario : selection.scenario);
   next.town.missions = createMissions(challengeScenario);
   next.town.units = [];
   next.town.vehicles = createFleet(CITY_GRAPH);
