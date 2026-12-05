@@ -111,6 +111,17 @@ The previews keep the city's current time of day and weather, so they never turn
 
 The visuals are layered rather than icon-based: fires have flame cores, embers, heat haze, flickering light, smoke plumes, soot, glowing windows, hazard perimeters, cones and responding fire engines; water incidents have depth gradients, foam, ripples, flow streaks and wet building edges; structural incidents have branching cracks, dust and debris. Effects are deliberately exaggerated so incidents stay readable from a city-wide view, and every active incident carries a floating label showing **what is happening and where** (title, district and tile). Incidents that sit at map edges or behind buildings — bridge pier scour, storm drain blockage, basement flooding, transit tunnel seepage and warehouse fire — use an even larger on-world footprint plus a tall pulsing beacon so they stay noticeable from anywhere in the 3D city.
 
+## Incident audio and voice system
+
+- A data-driven registry in `src/shared/audio.ts` covers **all 70 incidents** with a unique sound recipe and a unique hazard phrase.
+- Soundscapes are **original and generated at runtime** with Web Audio: fire crackle, water rush, sprays, drips, sparks, explosions, sirens, radio chatter, alarms, machinery, pumps, collapse rumbles, thunder, wind, rain, hail, crowds, evacuation, engines, glass, steam and beacons. No downloaded assets, licences or network fetches are required inside Devvit.
+- Dispatcher-style voice lines name the incident, exact grid location, severity, hazard and lifecycle phase. They are spoken with the browser's built-in TTS (`speechSynthesis`) when available; **captions always mirror every line** for accessibility and for webviews without TTS.
+- Events are synchronized to authoritative state: activation, escalation, dispatch, vehicle arrival, work, containment, resolution and failure. Audio is stopped on resolution/failure so nothing keeps playing after a crisis ends.
+- Spatial attenuation makes the selected incident the loudest point; distant incidents are quieter. Concurrent layers are capped to prevent chaotic overlap.
+- The **Audio** control in the map caption opens independent volume sliders for **ambient, effects, voice and music**, plus voice and caption toggles. Global mute remains in the top bar.
+- Audio only starts after a user gesture, as required by browser autoplay rules, and pauses when the document is hidden.
+- Real audio assets are bundled: 70 distinct ambient beds, 23 recorded effect assets and 560 recorded voice lines. See `AUDIO_ASSETS.md` for sources, licences and the replaceable voice-file caveat.
+
 ## QA unlimited-action mode
 
 For playtesting, installations whose trusted server-side scope is `sub:civic_shift_dev` (or a local install) get **unlimited actions**: no 3-AP daily budget, no one-dispatch/one-vote-per-day quota, no once-per-day role tool, no mission-stage or arrived-unit requirement for work/repair, and resource pools clamped at zero instead of blocking an action. The HUD shows `AP ∞` and a `QA · unlimited` pill. Duplicate *idempotency keys* are still rejected, so a double-click cannot accidentally submit the same action twice. Add another test scope to `QA_SCOPES` in `src/shared/testing.ts` if needed. Production installations keep the original daily fairness rules.
