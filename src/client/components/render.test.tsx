@@ -6,16 +6,16 @@ import { DispatchPanel } from './DispatchPanel';
 import { IncidentList } from './IncidentList';
 import { IsoMap } from './IsoMap';
 import { ActivityFeed, CityVerdict, Countdown } from './LiveCity';
-import { ActionBar, InspectorPanel, MissionBoard, TopBar } from './GameHUD';
+import { ActionBar, InspectorPanel, MissionBoard, RushBanner, TopBar } from './GameHUD';
 import { ReportView } from './ReportView';
 import { FirstRunTutorial, TUTORIAL_STEPS } from './Tutorial';
-import { HelpView } from './InfoViews';
+import { CrewsPanel, HelpView, SeasonPanel } from './InfoViews';
 import { committedFor, createTown, resolveCycle } from '../../shared/engine';
 import { SCENARIO_BY_ID } from '../../shared/scenarios';
 import type { GameView, ViewIncident } from '../../shared/api';
 import type { DailyReport } from '../../shared/types';
 import { townEnvironmentAt } from '../../shared/world/environment';
-import { buildIncidentDemo } from '../incidentDemo';
+import { buildIncidentDemo, incidentsForDisplay, pinnedIncidentFor } from '../incidentDemo';
 
 const NOW = new Date('2026-11-27T12:00:00.000Z');
 
@@ -164,6 +164,24 @@ describe('client component rendering', () => {
     }
   }, 30000);
 
+  it('keeps a QA-pinned incident on the map after exiting preview', () => {
+    const view = makeView();
+    const pinned = pinnedIncidentFor(view, 1, true);
+    expect(pinned).not.toBeNull();
+    const html = renderToStaticMarkup(
+      <IsoMap
+        incidents={incidentsForDisplay(view, null, pinned)}
+        selectedId={pinned!.id}
+        onSelect={() => undefined}
+        weather={view.scenario.weather}
+        environment={view.environment}
+      />,
+    );
+    expect(html).toContain('data-incident-id="riverside-flood"');
+    expect(html).toContain('Riverside Lane Flooding');
+    expect(html).toContain('flood-overlay');
+  });
+
   it('renders the briefing with the crisis and clear next action', () => {
     const html = renderToStaticMarkup(<Briefing view={makeView()} />);
     expect(html).toContain('First Response');
@@ -302,6 +320,107 @@ describe('client component rendering', () => {
     expect(actions).toContain('data-tutorial="actionbar"');
   });
 
+  it('lets QA send a unit with an empty shared pool, and names the empty resource otherwise', () => {
+    const base = makeView();
+    const mission = { ...base.missions[0]!, stage: 'deploy' as const };
+    const incident = base.incidents.find((item) => item.id === mission.incidentId)!;
+    const empty = { ...base.resources, [incident.resource]: 0 };
+    // A real fleet, so the only thing missing is the shared pool.
+    const vehicles = createTown('r/qa', new Date('2026-11-27T12:00:00.000Z')).town.vehicles;
+    const bar = (view: GameView) => renderToStaticMarkup(
+      <ActionBar view={view} mission={mission} doctrine="rescue" effort={1} onDoctrine={() => undefined} onEffort={() => undefined} onAction={() => undefined} busy={false} />,
+    );
+    const qa = bar({ ...base, missions: [mission], resources: empty, vehicles, unlimitedActions: true });
+    expect(qa).toContain('2. Send a response unit');
+    expect(qa).not.toContain('shared pool');
+    const daily = bar({ ...base, missions: [mission], resources: empty, vehicles, unlimitedActions: false });
+    expect(daily).toMatch(/No [a-z ]+s left in the shared pool/);
+
+    // Fair use: the bar explains a used-up personal share before the server refuses it.
+    const full = { ...base.resources, [incident.resource]: 20 };
+    const zero = { team: 0, kit: 0, generator: 0 };
+    const pool = {
+      // Consistent with poolRules: a start of 9 gives a share of 3 and a reserve of 2.
+      start: { team: 9, kit: 9, generator: 9 },
+      reserve: { team: 2, kit: 2, generator: 2 },
+      share: { team: 3, kit: 3, generator: 3 },
+      spentByMe: { ...zero, [incident.resource]: 3 },
+    };
+    const shareUsed = bar({
+      ...base, missions: [mission], resources: full, vehicles, unlimitedActions: false, pool,
+      incidents: base.incidents.map((item) => item.id === incident.id ? { ...item, outstanding: 3, priority: true } : item),
+    });
+    expect(shareUsed).toContain('You have used 3 of your 3');
+  });
+
+  it('renders crew standings, a join suggestion, and full crews', () => {
+    const view: GameView = {
+      ...makeView(),
+      crews: {
+        live: true,
+        mine: null,
+        canJoin: { fire: false, grid: true, water: true, rescue: true },
+        suggested: 'grid',
+        switchLocked: false,
+        standings: [
+          { id: 'fire', score: 40, members: 4, wins: 2, open: false },
+          { id: 'water', score: 25, members: 2, wins: 1, open: true },
+          { id: 'rescue', score: 10, members: 2, wins: 0, open: true },
+          { id: 'grid', score: 0, members: 1, wins: 0, open: true },
+        ],
+        lastWinner: { cycleId: '2026-11-26', crew: 'fire' },
+      },
+    };
+    const html = renderToStaticMarkup(<CrewsPanel view={view} busy={false} onJoin={() => undefined} />);
+    expect(html).toContain('Join the crew that needs you');
+    expect(html).toContain('Grid Crew');
+    expect(html).toContain('40 pts');
+    expect(html).toContain('>Full<');
+    expect(html).toContain('LIVE');
+  });
+
+  it('renders the Daily Rush banner while racing and when finished', () => {
+    const base = makeView();
+    const now = Date.parse(base.serverNow);
+    const result = {
+      playerKey: 'me', username: 'me', cycleId: base.cycleId, score: 42, fixed: 4, used: 9,
+      timeMs: 600_000, finished: false, allFixed: false,
+    };
+    const rush = {
+      playerKey: 'me', startedAt: new Date(now - 600_000).toISOString(), endsAt: new Date(now + 1_200_000).toISOString(),
+      result, rank: 2, entrants: 7,
+    };
+    const live = renderToStaticMarkup(<RushBanner view={{ ...base, rush }} />);
+    expect(live).toContain('DAILY RUSH');
+    expect(live).toContain('left');
+    expect(live).toContain('#2');
+    const done = renderToStaticMarkup(<RushBanner view={{ ...base, rush: { ...rush, result: { ...result, finished: true, allFixed: true, fixed: 10, timeMs: 1_290_000 } } }} />);
+    expect(done).toContain('in 21m 30s');
+    expect(done).toContain('Copy result');
+    const top = renderToStaticMarkup(<TopBar view={{ ...base, rush }} onPanel={() => undefined} muted={false} onToggleMute={() => undefined} onLeaveRush={() => undefined} />);
+    expect(top).toContain('Back to city');
+  });
+
+  it('renders the season panel with progress, shield and history', () => {
+    const base = makeView();
+    const html = renderToStaticMarkup(<SeasonPanel view={{
+      ...base,
+      season: {
+        id: '2026-11-23', endsAt: '2026-11-30T00:00:00.000Z', division: 'silver', points: 120, today: 15,
+        promoteAt: 250, keepAt: 40, rank: 3,
+        standings: [{ username: 'alex', points: 300, crew: 'grid' }],
+        divisionSizes: { bronze: 10, silver: 4, gold: 1, commander: 0 },
+        shieldAvailable: true,
+        history: [{ seasonId: '2026-11-16', points: 130, division: 'bronze', outcome: 'promoted', next: 'silver' }],
+      },
+    }} />);
+    expect(html).toContain('Silver division');
+    expect(html).toContain('135');
+    expect(html).toContain('115 more to reach Gold');
+    expect(html).toContain('Streak shield ready');
+    expect(html).toContain('Promoted');
+  });
+
   it('lets an incident preview drive the inspector and action bar', () => {
     const view = makeView();
     const demo = buildIncidentDemo(view, 1);
@@ -341,6 +460,31 @@ describe('client component rendering', () => {
     expect(actions).toContain('Preview mode');
     expect(actions).toContain('Preview only');
     expect(actions).not.toContain('More options');
+  });
+
+  it('shows a fixed incident as fixed instead of offering another step', () => {
+    const base = makeView();
+    const fixed = { ...base.missions[0]!, completed: true, stage: 'repair' as const };
+    const view = { ...base, missions: [fixed, ...base.missions.slice(1)] };
+    const actions = renderToStaticMarkup(
+      <ActionBar
+        view={view}
+        mission={fixed}
+        doctrine="rescue"
+        effort={1}
+        onDoctrine={() => undefined}
+        onEffort={() => undefined}
+        onAction={() => undefined}
+        busy={false}
+      />,
+    );
+    expect(actions).toContain('Incident fixed');
+    expect(actions).toContain('all 4 steps complete');
+    expect(actions).not.toContain('Repair the damage');
+    const board = renderToStaticMarkup(
+      <MissionBoard view={view} selectedId={null} onSelect={() => undefined} onVote={() => undefined} onFocusDistrict={() => undefined} focusedDistrict={null} busy={false} />,
+    );
+    expect(board).toContain('✓ Fixed');
   });
 
   it('renders the first-run tutorial with the three-step loop', () => {
