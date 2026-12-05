@@ -6,6 +6,7 @@ import {
   ambientKindFor,
   ambientMixFor,
   nextVolume,
+  stepVolume,
 } from './audio';
 
 describe('curated audio cues', () => {
@@ -28,10 +29,17 @@ describe('curated audio cues', () => {
     expect(ambientKindFor('clear', true, 20)).toBe('traffic');
   });
 
-  it('cycles through mute and two audible levels', () => {
-    expect(nextVolume(0)).toBe(VOLUME_STEPS[1]);
-    expect(nextVolume(VOLUME_STEPS[1]!)).toBe(VOLUME_STEPS[2]);
-    expect(nextVolume(VOLUME_STEPS[2]!)).toBe(0);
+  it('steps the volume up and down in 10% steps between Off and 100%', () => {
+    expect(stepVolume(0.7, 1)).toBe(0.8);
+    expect(stepVolume(0.7, -1)).toBe(0.6);
+    expect(stepVolume(0.1, -1)).toBe(0);
+    expect(stepVolume(0, -1)).toBe(0);
+    expect(stepVolume(0, 1)).toBe(0.1);
+    expect(stepVolume(1, 1)).toBe(1);
+    // A volume between steps moves to the neighbouring step, never jumps to Off.
+    expect(stepVolume(0.72, -1)).toBe(0.6);
+    expect(nextVolume(1)).toBe(0);
+    expect(nextVolume(0)).toBe(0.1);
   });
 
   it('defines eight independent, audible city voices', () => {
@@ -62,8 +70,10 @@ describe('curated audio cues', () => {
     expect(busy.birds).toBe(0);
   });
 
-  it('ships a louder default volume without adding a mute step', () => {
-    expect(VOLUME_STEPS[1]!).toBeGreaterThan(0.6);
-    expect(VOLUME_STEPS[2]!).toBe(1);
+  it('offers Off plus ten audible levels, including the 70% default', () => {
+    expect(VOLUME_STEPS).toHaveLength(11);
+    expect(VOLUME_STEPS[0]).toBe(0);
+    expect(VOLUME_STEPS).toContain(0.7);
+    expect(VOLUME_STEPS[VOLUME_STEPS.length - 1]).toBe(1);
   });
 });
