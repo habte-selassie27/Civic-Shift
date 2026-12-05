@@ -8,7 +8,7 @@
  * tilted supports; fire incidents gain hazard perimeters and responding engines.
  */
 
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type ReactElement } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import * as THREE from 'three';
@@ -22,7 +22,8 @@ import {
   type IncidentVisualKind,
   type IncidentRecipe,
 } from '../../shared/world/incidentVisuals';
-import type { ResponseScene } from '../../shared/world/response';
+import { CREW_WALK_MS, responseStatusText, type ResponseCrew, type ResponseScene, type ResponseTemplate } from '../../shared/world/response';
+import type { UnitType } from '../../shared/types';
 
 const SCALE = 1.15;
 const world = (x: number, y: number): [number, number] => [
@@ -144,6 +145,8 @@ const IncidentLabel = ({ title, subtitle, color, position }: {
     () => incidentLabelTexture(title, subtitle, color),
     [title, subtitle, color],
   );
+  // The response status rewrites the subtitle every second; free each old texture.
+  useEffect(() => () => texture.dispose(), [texture]);
   return (
     <sprite position={position} scale={[3.6, 0.9, 1]} renderOrder={20}>
       <spriteMaterial map={texture} transparent depthTest={false} depthWrite={false} />
@@ -568,53 +571,6 @@ const SootAndWindows = ({ height, glow = true }: { readonly height: number; read
           </mesh>
         ))}
       </group>
-    </group>
-  );
-};
-
-const EmergencyVehicles = ({ center }: { readonly center: [number, number] }) => {
-  const ref = useRef<THREE.Group>(null);
-  useFrame(({ clock }) => {
-    ref.current?.children.forEach((child, index) => {
-      const bar = (child as THREE.Group).getObjectByName('lightbar');
-      if (bar) {
-        const material = (bar as THREE.Mesh).material as THREE.MeshStandardMaterial;
-        material.emissiveIntensity = Math.floor(clock.elapsedTime * 4 + index) % 2 === 0 ? 1.4 : 0.1;
-      }
-    });
-  });
-  return (
-    <group ref={ref}>
-      {[
-        { x: -0.65, z: 0.7, r: -0.25 },
-        { x: 0.7, z: 0.72, r: 0.3 },
-      ].map((pose, index) => (
-        <group key={index} position={[center[0] + pose.x, 0, center[1] + pose.z]} rotation={[0, pose.r, 0]}>
-          <mesh position={[0, 0.18, 0]}>
-            <boxGeometry args={[0.42, 0.22, 0.24]} />
-            <meshStandardMaterial depthTest={false} color="#b23c38" roughness={0.65} />
-          </mesh>
-          <mesh position={[0.08, 0.3, 0]}>
-            <boxGeometry args={[0.18, 0.14, 0.22]} />
-            <meshStandardMaterial depthTest={false} color="#e8e2d2" />
-          </mesh>
-          {[-0.14, 0.14].map((offset) => (
-            <mesh key={offset} position={[offset, 0.07, 0.12]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.045, 0.045, 0.03, 8]} />
-              <meshStandardMaterial depthTest={false} color="#20282e" />
-            </mesh>
-          ))}
-          <mesh name="lightbar" position={[0, 0.4, 0]}>
-            <boxGeometry args={[0.16, 0.04, 0.08]} />
-            <meshStandardMaterial depthTest={false} color="#7bb7e8" emissive="#7bb7e8" emissiveIntensity={1.2} />
-          </mesh>
-        </group>
-      ))}
-      <Line
-        points={[[center[0] - 0.55, 0.08, center[1] + 0.62], [center[0] - 0.15, 0.04, center[1] + 0.28], [center[0], 0.02, center[1]]]}
-        color="#dfe8ea"
-        lineWidth={1.6}
-      />
     </group>
   );
 };
@@ -1592,90 +1548,615 @@ const BespokeEffects3D = (p: BespokeProps3D) => {
 };
 
 /** Server-derived response choreography in the 3D world. */
-const ResponseVisuals3D = ({ scenes }: { readonly scenes: readonly ResponseScene[] }) => (
+const CREW_COLORS: Record<UnitType, { readonly jacket: string; readonly helmet: string }> = {
+  rescue: { jacket: '#d9503f', helmet: '#f4d35e' },
+  engineer: { jacket: '#f2c230', helmet: '#f7f7f2' },
+  medical: { jacket: '#e8f4ef', helmet: '#3fae7a' },
+  supply: { jacket: '#4a7fd1', helmet: '#f7f7f2' },
+};
+const CREW_PER_UNIT: Record<UnitType, number> = { rescue: 3, engineer: 3, medical: 2, supply: 2 };
+const CREW_RADIUS = 0.5;
+
+type Vec3 = [number, number, number];
+
+/** Local offset (relative to the incident) of a crew's parked vehicle. */
+const parkedOffset = (crew: ResponseCrew, tile: { readonly x: number; readonly y: number }): Vec3 => {
+  const [px, pz] = world(crew.parkedAt.x, crew.parkedAt.y);
+  const [ix, iz] = world(tile.x, tile.y);
+  return [px - ix, 0, pz - iz];
+};
+
+/** Work spots spread on the vehicle's side of the incident, so crews never cross the hazard. */
+const crewSlot = (parked: Vec3, index: number, count: number, crewIndex: number, crewCount: number): Vec3 => {
+  const base = parked[0] === 0 && parked[2] === 0 ? crewIndex * 2.1 : Math.atan2(parked[2], parked[0]);
+  const spread = 1.6;
+  const slots = Math.max(1, count * crewCount);
+  const n = crewIndex * count + index;
+  const angle = base + (slots === 1 ? 0 : (n / (slots - 1) - 0.5) * spread);
+  return [Math.cos(angle) * CREW_RADIUS, 0, Math.sin(angle) * CREW_RADIUS];
+};
+
+/** A responder that walks from the vehicle to a work spot, then works there. */
+const CrewMember = ({ from, to, onSceneMs, arrivalMs, unitType, seed, done }: {
+  readonly from: Vec3;
+  readonly to: Vec3;
+  readonly onSceneMs: number;
+  readonly arrivalMs: number;
+  readonly unitType: UnitType;
+  readonly seed: number;
+  readonly done: boolean;
+}) => {
+  const ref = useRef<THREE.Group>(null);
+  const arm = useRef<THREE.Mesh>(null);
+  // Anchor the walk to the arrival once, then animate smoothly between scene ticks.
+  const anchor = useMemo(() => Date.now() - onSceneMs, [arrivalMs]);
+  const colors = CREW_COLORS[unitType];
+  useFrame(({ clock }) => {
+    if (!ref.current) return;
+    const elapsed = Date.now() - anchor;
+    const walk = done ? 1 - Math.min(1, Math.max(0, (elapsed - onSceneMs) / CREW_WALK_MS)) : Math.min(1, Math.max(0, elapsed / CREW_WALK_MS));
+    const x = from[0] + (to[0] - from[0]) * walk;
+    const z = from[2] + (to[2] - from[2]) * walk;
+    const walking = walk > 0 && walk < 1;
+    const t = clock.elapsedTime * (walking ? 9 : 4) + seed;
+    ref.current.position.set(x, walking ? Math.abs(Math.sin(t)) * 0.025 : 0, z);
+    // Face the hazard once in place, the destination while walking.
+    const face = walking ? Math.atan2(to[0] - from[0], to[2] - from[2]) : Math.atan2(-x, -z);
+    ref.current.rotation.y = face;
+    if (arm.current) arm.current.rotation.x = walking ? Math.sin(t) * 0.6 : -0.9 + Math.sin(t) * 0.35;
+  });
+  return (
+    <group ref={ref} position={from}>
+      <mesh position={[0, 0.1, 0]}>
+        <cylinderGeometry args={[0.03, 0.035, 0.13, 6]} />
+        <meshStandardMaterial depthTest={false} color="#2f3540" />
+      </mesh>
+      <mesh position={[0, 0.21, 0]}>
+        <cylinderGeometry args={[0.042, 0.04, 0.12, 6]} />
+        <meshStandardMaterial depthTest={false} color={colors.jacket} />
+      </mesh>
+      <mesh position={[0, 0.3, 0]}>
+        <sphereGeometry args={[0.035, 8, 8]} />
+        <meshStandardMaterial depthTest={false} color="#e0b08c" />
+      </mesh>
+      <mesh position={[0, 0.325, 0]}>
+        <sphereGeometry args={[0.04, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2]} />
+        <meshStandardMaterial depthTest={false} color={colors.helmet} />
+      </mesh>
+      <mesh ref={arm} position={[0.045, 0.24, 0.01]}>
+        <boxGeometry args={[0.02, 0.02, 0.1]} />
+        <meshStandardMaterial depthTest={false} color={colors.jacket} />
+      </mesh>
+    </group>
+  );
+};
+
+/** Hose line laid from a vehicle to a crew spot. */
+const Hose = ({ from, to, color = '#c8b27a' }: { readonly from: Vec3; readonly to: Vec3; readonly color?: string }) => (
+  <Line
+    points={[[from[0], 0.05, from[2]], [(from[0] + to[0]) / 2, 0.03, (from[2] + to[2]) / 2 + 0.06], [to[0], 0.05, to[2]]]}
+    color={color}
+    lineWidth={2}
+    depthTest={false}
+  />
+);
+
+/** Droplets arcing from a crew's nozzle onto the hazard. */
+const WaterArc = ({ from, to, strength, color = '#9fd8f2' }: {
+  readonly from: Vec3;
+  readonly to: Vec3;
+  readonly strength: number;
+  readonly color?: string;
+}) => {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(({ clock }) => {
+    ref.current?.children.forEach((child, index) => {
+      const p = (clock.elapsedTime * 1.4 + index / 8) % 1;
+      child.position.set(
+        from[0] + (to[0] - from[0]) * p,
+        from[1] + (to[1] - from[1]) * p + Math.sin(p * Math.PI) * 0.35,
+        from[2] + (to[2] - from[2]) * p,
+      );
+      child.scale.setScalar((0.5 + p) * Math.max(0.3, strength));
+    });
+  });
+  return (
+    <group ref={ref}>
+      {Array.from({ length: 8 }, (_, index) => (
+        <mesh key={index}>
+          <sphereGeometry args={[0.035, 6, 6]} />
+          <meshStandardMaterial depthTest={false} color={color} transparent opacity={0.85} emissive={color} emissiveIntensity={0.3} />
+        </mesh>
+      ))}
+    </group>
+  );
+};
+
+/** Ground ring that fills as the incident is fixed. */
+const FixProgressRing = ({ fix }: { readonly fix: number }) => {
+  const color = fix >= 1 ? '#69d6a0' : fix > 0.6 ? '#b6d66a' : '#f2a65a';
+  return (
+    <group rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.05, 0]}>
+      <mesh>
+        <ringGeometry args={[0.92, 1.02, 48]} />
+        <meshBasicMaterial depthTest={false} color="#10202a" transparent opacity={0.55} side={THREE.DoubleSide} depthWrite={false} />
+      </mesh>
+      {fix > 0.005 && (
+        <mesh rotation={[0, 0, Math.PI / 2]}>
+          <ringGeometry args={[0.92, 1.02, 48, 1, 0, Math.PI * 2 * Math.min(1, fix)]} />
+          <meshBasicMaterial depthTest={false} color={color} transparent opacity={0.95} side={THREE.DoubleSide} depthWrite={false} />
+        </mesh>
+      )}
+    </group>
+  );
+};
+
+const SANDBAGS = 18;
+/** Sandbag wall laid bag by bag as the flood work progresses. */
+const SandbagWall = ({ placed }: { readonly placed: number }) => (
   <group>
-    {scenes.map((scene) => {
-      if (scene.phase === 'idle') return null;
-      const [wx, wz] = world(scene.tile.x, scene.tile.y);
-      const resolved = scene.phase === 'resolved';
-      const moving = scene.vehicleProgress > 0 && scene.vehicleProgress < 1;
-      const vehicleX = wx - 2 + 2 * scene.vehicleProgress;
-      const vehicleZ = wz + 1.2 - 1.2 * scene.vehicleProgress;
+    {Array.from({ length: Math.min(SANDBAGS, placed) }, (_, index) => {
+      const row = index < 12 ? 0 : 1;
+      const i = row === 0 ? index : index - 12;
+      const perRow = row === 0 ? 12 : 6;
+      const angle = (i / perRow) * Math.PI * 2 + row * 0.25;
+      const r = 0.78;
       return (
-        <group key={scene.incidentId} position={[wx, 0, wz]}>
-          {moving && (
-            <group position={[vehicleX - wx, 0, vehicleZ - wz]}>
-              <mesh position={[0, 0.16, 0]}>
-                <boxGeometry args={[0.42, 0.22, 0.26]} />
-                <meshStandardMaterial color="#eaf2f4" />
-              </mesh>
-              <mesh position={[0, 0.22, 0.14]}>
-                <boxGeometry args={[0.05, 0.12, 0.02]} />
-                <meshStandardMaterial color="#ff5d5d" />
-              </mesh>
-              <mesh position={[0, 0.31, 0]}>
-                <boxGeometry args={[0.08, 0.03, 0.08]} />
-                <meshStandardMaterial color="#f2a65a" emissive="#f2a65a" emissiveIntensity={1.2} />
-              </mesh>
-            </group>
-          )}
-          {scene.phase === 'staged' && (
-            <group>
-              <Cone position={[-0.4, 0, 0.35]} />
-              <Cone position={[0.4, 0, 0.35]} />
-            </group>
-          )}
-          {scene.crewProgress > 0 && !resolved && (
-            <group position={[-0.2 + 0.3 * scene.crewProgress, 0, 0.3]}>
-              <mesh position={[0, 0.17, 0]}>
-                <cylinderGeometry args={[0.035, 0.045, 0.24, 6]} />
-                <meshStandardMaterial color="#ffd98a" />
-              </mesh>
-              <mesh position={[0, 0.32, 0]}>
-                <sphereGeometry args={[0.045, 6, 6]} />
-                <meshStandardMaterial color="#f0c3a0" />
-              </mesh>
-            </group>
-          )}
-          {scene.phase === 'clearing' && (
-            <Debris position={[0, 0, 0.15]} count={Math.max(1, Math.round(6 * (1 - scene.progress)))} spread={0.3} color="#6f5d43" />
-          )}
-          {scene.phase === 'pumping' && (
-            <group>
-              <mesh position={[-0.35, 0.12, 0.2]}>
-                <boxGeometry args={[0.24, 0.2, 0.2]} />
-                <meshStandardMaterial color="#9fadb8" />
-              </mesh>
-              <WaterJet position={[0, 0.1, 0]} height={0.35 + 0.4 * (1 - scene.waterProgress)} />
-            </group>
-          )}
-          {scene.phase === 'repairing' && (
-            <mesh position={[0, 0.09, 0]}>
-              <boxGeometry args={[0.6 * scene.repairProgress, 0.04, 0.4]} />
-              <meshStandardMaterial color="#8d98a1" />
-            </mesh>
-          )}
-          {!resolved && scene.waterProgress < 1 && (
-            <mesh position={[0, 0.08, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <circleGeometry args={[0.45, 20]} />
-              <meshStandardMaterial color="#3f97c2" transparent opacity={0.5 * (1 - scene.waterProgress)} />
-            </mesh>
-          )}
-          {resolved && (
-            <group>
-              <mesh position={[0, 0.08, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                <ringGeometry args={[0.36, 0.44, 20]} />
-                <meshBasicMaterial color="#69d6a0" transparent opacity={0.8} side={THREE.DoubleSide} />
-              </mesh>
-              <mesh position={[0, 0.6, 0]}>
-                <octahedronGeometry args={[0.12, 0]} />
-                <meshStandardMaterial color="#69d6a0" emissive="#69d6a0" emissiveIntensity={1} />
-              </mesh>
-            </group>
-          )}
-        </group>
+        <mesh key={index} position={[Math.cos(angle) * r, 0.04 + row * 0.055, Math.sin(angle) * r]} rotation={[0, -angle, 0]}>
+          <boxGeometry args={[0.07, 0.05, 0.16]} />
+          <meshStandardMaterial depthTest={false} color={index % 2 ? '#b99c6b' : '#a98d5e'} />
+        </mesh>
       );
     })}
+  </group>
+);
+
+const WorkLight = ({ position }: { readonly position: Vec3 }) => (
+  <group position={position}>
+    <mesh position={[0, 0.2, 0]}>
+      <cylinderGeometry args={[0.012, 0.012, 0.4, 5]} />
+      <meshStandardMaterial depthTest={false} color="#3b4148" />
+    </mesh>
+    <mesh position={[0, 0.41, 0]}>
+      <boxGeometry args={[0.1, 0.05, 0.04]} />
+      <meshStandardMaterial depthTest={false} color="#fff4c2" emissive="#fff4c2" emissiveIntensity={1.6} />
+    </mesh>
+    <pointLight position={[0, 0.4, 0]} color="#fff1c4" intensity={0.8} distance={1.8} />
+  </group>
+);
+
+const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
+/** Progress through a slice [start, end] of the overall fix. */
+const stage = (fix: number, start: number, end: number): number => clamp01((fix - start) / (end - start));
+
+/** What every template scene receives. */
+type TemplateProps = {
+  readonly fix: number;
+  readonly working: boolean;
+  readonly resolved: boolean;
+  /** Direction the crews came from (their parked vehicle), relative to the incident. */
+  readonly anchor: Vec3;
+};
+
+const FireScene = ({ fix, working }: TemplateProps) => (
+  // Steam grows as the fire is knocked down; the hoses are drawn per crew.
+  working ? <WaterJet position={[0, 0.35, 0]} height={0.6 + fix * 0.8} color="#eef3f5" /> : null
+);
+
+const FloodScene = ({ fix, working, resolved, anchor }: TemplateProps) => (
+  <>
+    <SandbagWall placed={resolved ? SANDBAGS : Math.round(SANDBAGS * Math.min(1, fix * 1.3 + (working ? 0.08 : 0)))} />
+    {!resolved && (
+      <group position={[anchor[0] * 0.75, 0, anchor[2] * 0.75]}>
+        <mesh position={[0, 0.08, 0]}>
+          <boxGeometry args={[0.2, 0.14, 0.16]} />
+          <meshStandardMaterial depthTest={false} color="#9fadb8" />
+        </mesh>
+        {working && <WaterJet position={[0, 0.15, 0]} height={0.45} />}
+      </group>
+    )}
+  </>
+);
+
+const BEAMS = 5;
+/** Barriers go up, scaffolding rises, then beams are lowered into place one by one. */
+const StructuralScene = ({ fix, working, resolved }: TemplateProps) => {
+  const scaffold = resolved ? 0 : 0.2 + 0.55 * stage(fix, 0, 0.35);
+  const beamsDone = resolved ? BEAMS : Math.floor(stage(fix, 0.25, 1) * BEAMS);
+  const lowering = stage(fix, 0.25, 1) * BEAMS - beamsDone;
+  const beamY = (index: number): number => 0.1 + index * 0.06;
+  return (
+    <group>
+      {!resolved && [0, 1, 2, 3].map((index) => {
+        const angle = (index / 4) * Math.PI * 2 + Math.PI / 4;
+        return <Barrier key={index} position={[Math.cos(angle) * 0.82, 0, Math.sin(angle) * 0.82]} rotation={-angle + Math.PI / 2} />;
+      })}
+      {scaffold > 0 && (
+        <group>
+          {[[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]].map(([x, z]) => (
+            <mesh key={`${x},${z}`} position={[x!, scaffold / 2, z!]}>
+              <cylinderGeometry args={[0.012, 0.012, scaffold, 4]} />
+              <meshStandardMaterial depthTest={false} color="#c9cfd4" metalness={0.4} />
+            </mesh>
+          ))}
+          {Array.from({ length: Math.floor(scaffold / 0.18) }, (_, level) => (
+            <group key={level} position={[0, 0.18 * (level + 1), 0]}>
+              {[-0.3, 0.3].map((z) => (
+                <mesh key={z} position={[0, 0, z]}>
+                  <boxGeometry args={[0.62, 0.015, 0.015]} />
+                  <meshStandardMaterial depthTest={false} color="#c9cfd4" />
+                </mesh>
+              ))}
+              <mesh position={[0, 0.005, 0]}>
+                <boxGeometry args={[0.6, 0.01, 0.6]} />
+                <meshStandardMaterial depthTest={false} color="#8a7356" transparent opacity={0.85} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      )}
+      {Array.from({ length: beamsDone }, (_, index) => (
+        <mesh key={index} position={[0, beamY(index), (index % 2 ? 0.06 : -0.06)]} rotation={[0, index % 2 ? 0 : Math.PI / 2, 0]}>
+          <boxGeometry args={[0.66, 0.05, 0.07]} />
+          <meshStandardMaterial depthTest={false} color="#7a8691" metalness={0.5} roughness={0.5} />
+        </mesh>
+      ))}
+      {working && !resolved && beamsDone < BEAMS && (
+        // The next beam swings down from the crane hook.
+        <group>
+          <mesh position={[0, 1.05, 0]}>
+            <boxGeometry args={[0.04, 0.04, 0.04]} />
+            <meshStandardMaterial depthTest={false} color="#f2c230" />
+          </mesh>
+          <Line points={[[0, 1.05, 0], [0, beamY(beamsDone) + (1 - lowering) * 0.7 + 0.03, 0]]} color="#2f3540" lineWidth={1} depthTest={false} />
+          <mesh position={[0, beamY(beamsDone) + (1 - lowering) * 0.7, 0]} rotation={[0, beamsDone % 2 ? 0 : Math.PI / 2, 0]}>
+            <boxGeometry args={[0.66, 0.05, 0.07]} />
+            <meshStandardMaterial depthTest={false} color="#9aa6b0" metalness={0.5} roughness={0.5} />
+          </mesh>
+          <Sparks position={[0.2, beamY(Math.max(0, beamsDone - 1)), 0]} count={5} spread={0.18} />
+        </group>
+      )}
+    </group>
+  );
+};
+
+const PATIENTS = 4;
+const LyingPerson = ({ position, rotation = 0 }: { readonly position: Vec3; readonly rotation?: number }) => (
+  <group position={position} rotation={[0, rotation, 0]}>
+    <mesh position={[0, 0.03, 0]}>
+      <boxGeometry args={[0.2, 0.04, 0.07]} />
+      <meshStandardMaterial depthTest={false} color="#6b7fa0" />
+    </mesh>
+    <mesh position={[0.12, 0.04, 0]}>
+      <sphereGeometry args={[0.035, 8, 8]} />
+      <meshStandardMaterial depthTest={false} color="#e0b08c" />
+    </mesh>
+  </group>
+);
+
+const Stretcher = ({ loaded }: { readonly loaded: boolean }) => (
+  <group>
+    <mesh position={[0, 0.12, 0]}>
+      <boxGeometry args={[0.26, 0.02, 0.09]} />
+      <meshStandardMaterial depthTest={false} color="#f2f2ee" />
+    </mesh>
+    {loaded && <LyingPerson position={[0, 0.11, 0]} />}
+    {[-0.17, 0.17].map((x) => (
+      <group key={x} position={[x, 0, 0]}>
+        <mesh position={[0, 0.1, 0]}>
+          <cylinderGeometry args={[0.022, 0.026, 0.13, 6]} />
+          <meshStandardMaterial depthTest={false} color="#e8f4ef" />
+        </mesh>
+        <mesh position={[0, 0.2, 0]}>
+          <sphereGeometry args={[0.03, 8, 8]} />
+          <meshStandardMaterial depthTest={false} color="#e0b08c" />
+        </mesh>
+      </group>
+    ))}
+  </group>
+);
+
+/** A treatment tent goes up; stretcher teams carry patients to the ambulance one by one. */
+const MedicalScene = ({ fix, working, resolved, anchor }: TemplateProps) => {
+  const trips = fix * PATIENTS;
+  const waiting = resolved ? 0 : Math.max(0, PATIENTS - Math.floor(trips));
+  const leg = trips - Math.floor(trips);
+  const carrying = leg < 0.5;
+  // Out to the vehicle loaded, back to the scene empty.
+  const along = carrying ? leg * 2 : 1 - (leg - 0.5) * 2;
+  const from: Vec3 = [0, 0, 0];
+  const to: Vec3 = [anchor[0] * 0.9, 0, anchor[2] * 0.9];
+  const heading = Math.atan2(-(to[2] - from[2]), to[0] - from[0]);
+  return (
+    <group>
+      {!resolved && (
+        <group position={[-anchor[2] * 0.6, 0, anchor[0] * 0.6]}>
+          <mesh position={[0, 0.14, 0]} rotation={[0, Math.PI / 4, 0]}>
+            <coneGeometry args={[0.24, 0.28, 4]} />
+            <meshStandardMaterial depthTest={false} color="#f4f4ef" />
+          </mesh>
+          <mesh position={[0, 0.2, 0.17]}>
+            <boxGeometry args={[0.09, 0.025, 0.01]} />
+            <meshBasicMaterial depthTest={false} color="#d9503f" />
+          </mesh>
+          <mesh position={[0, 0.2, 0.17]}>
+            <boxGeometry args={[0.025, 0.09, 0.01]} />
+            <meshBasicMaterial depthTest={false} color="#d9503f" />
+          </mesh>
+        </group>
+      )}
+      {Array.from({ length: waiting }, (_, index) => {
+        const angle = index * 1.7 + 0.4;
+        return <LyingPerson key={index} position={[Math.cos(angle) * 0.25, 0, Math.sin(angle) * 0.25]} rotation={angle} />;
+      })}
+      {working && !resolved && (
+        <group position={[from[0] + (to[0] - from[0]) * along, 0, from[2] + (to[2] - from[2]) * along]} rotation={[0, heading, 0]}>
+          <Stretcher loaded={carrying} />
+        </group>
+      )}
+    </group>
+  );
+};
+
+const STREETLIGHTS = 6;
+/** Crew works the cabinet; streetlights around the scene come back one by one. */
+const PowerScene = ({ fix, working, resolved }: TemplateProps) => {
+  const lit = resolved ? STREETLIGHTS : Math.floor(fix * (STREETLIGHTS + 1));
+  return (
+    <group>
+      <group position={[0.18, 0, -0.12]}>
+        <mesh position={[0, 0.13, 0]}>
+          <boxGeometry args={[0.2, 0.26, 0.14]} />
+          <meshStandardMaterial depthTest={false} color="#7d8a7a" />
+        </mesh>
+        <mesh position={[0, 0.2, 0.072]}>
+          <boxGeometry args={[0.05, 0.05, 0.005]} />
+          <meshBasicMaterial depthTest={false} color={fix >= 0.85 || resolved ? '#69d6a0' : '#f07878'} />
+        </mesh>
+        {working && !resolved && fix < 0.85 && <Sparks position={[0, 0.2, 0.08]} count={6} spread={0.2} />}
+      </group>
+      {Array.from({ length: STREETLIGHTS }, (_, index) => {
+        const angle = (index / STREETLIGHTS) * Math.PI * 2 + 0.5;
+        const on = index < lit;
+        return (
+          <group key={index} position={[Math.cos(angle) * 1.3, 0, Math.sin(angle) * 1.3]}>
+            <mesh position={[0, 0.25, 0]}>
+              <cylinderGeometry args={[0.012, 0.016, 0.5, 5]} />
+              <meshStandardMaterial depthTest={false} color="#3b4148" />
+            </mesh>
+            <mesh position={[0, 0.51, 0]}>
+              <sphereGeometry args={[0.04, 8, 8]} />
+              <meshStandardMaterial depthTest={false} color={on ? '#fff1b8' : '#4a4f55'} emissive={on ? '#ffe28a' : '#000000'} emissiveIntensity={on ? 2 : 0} />
+            </mesh>
+            {on && <pointLight position={[0, 0.48, 0]} color="#ffe6a0" intensity={0.5} distance={1.1} />}
+          </group>
+        );
+      })}
+    </group>
+  );
+};
+
+/** Dig a pit, lower in the new pipe, backfill and patch the road. */
+const WaterScene = ({ fix, working, resolved, anchor }: TemplateProps) => {
+  const dig = stage(fix, 0, 0.3);
+  const pipe = stage(fix, 0.3, 0.6);
+  const fill = resolved ? 1 : stage(fix, 0.6, 1);
+  const pitRadius = 0.06 + 0.26 * dig;
+  const spoil = 0.25 * dig * (1 - fill);
+  const geyser = resolved ? 0 : (1 - stage(fix, 0, 0.6)) * 0.9;
+  return (
+    <group>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.035, 0]}>
+        <circleGeometry args={[pitRadius, 20]} />
+        <meshBasicMaterial depthTest={false} color={fill > 0 ? (fill >= 1 ? '#3d444b' : '#5b4a3a') : '#241c15'} transparent opacity={fill >= 1 ? 0.9 : 1} />
+      </mesh>
+      {pipe > 0 && fill < 1 && (
+        <mesh position={[0, 0.04 + (1 - pipe) * 0.45, 0]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.045, 0.045, 0.5, 12]} />
+          <meshStandardMaterial depthTest={false} color="#4a7fd1" metalness={0.3} />
+        </mesh>
+      )}
+      {spoil > 0.01 && (
+        <mesh position={[-anchor[2] * 0.45, 0, anchor[0] * 0.45]}>
+          <sphereGeometry args={[spoil, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2]} />
+          <meshStandardMaterial depthTest={false} color="#6f5a42" roughness={1} />
+        </mesh>
+      )}
+      {geyser > 0.05 && <WaterJet position={[0, 0.05, 0]} height={geyser} />}
+      {working && !resolved && <Debris position={[0, 0, 0]} count={3} spread={0.2} color="#5b4a3a" />}
+    </group>
+  );
+};
+
+/** A tow truck hooks the wreck and drags it clear while crews sweep the debris. */
+const TrafficScene = ({ fix, working, resolved, anchor }: TemplateProps) => {
+  const tow = stage(fix, 0.45, 1);
+  const truck: Vec3 = [anchor[0] * 0.95, 0, anchor[2] * 0.95];
+  const heading = Math.atan2(-(truck[2]), truck[0]);
+  const wreck: Vec3 = [truck[0] * tow * 0.75, 0, truck[2] * tow * 0.75];
+  return (
+    <group>
+      {!resolved && (
+        <group position={truck} rotation={[0, heading, 0]}>
+          <mesh position={[0.12, 0.15, 0]}>
+            <boxGeometry args={[0.16, 0.2, 0.2]} />
+            <meshStandardMaterial depthTest={false} color="#f2c230" />
+          </mesh>
+          <mesh position={[-0.08, 0.08, 0]}>
+            <boxGeometry args={[0.3, 0.06, 0.2]} />
+            <meshStandardMaterial depthTest={false} color="#3b4148" />
+          </mesh>
+          <mesh position={[-0.18, 0.2, 0]} rotation={[0, 0, 0.7]}>
+            <boxGeometry args={[0.26, 0.025, 0.025]} />
+            <meshStandardMaterial depthTest={false} color="#c9cfd4" />
+          </mesh>
+          <mesh name="lightbar" position={[0.12, 0.27, 0]}>
+            <boxGeometry args={[0.08, 0.025, 0.12]} />
+            <meshStandardMaterial depthTest={false} color="#f2a65a" emissive="#f2a65a" emissiveIntensity={1.2} />
+          </mesh>
+        </group>
+      )}
+      {!resolved && tow < 1 && (
+        <group position={wreck} rotation={[0, heading + 0.5, tow > 0 ? 0.25 : 0]}>
+          <mesh position={[0, 0.09, 0]}>
+            <boxGeometry args={[0.3, 0.11, 0.16]} />
+            <meshStandardMaterial depthTest={false} color="#8f3f3f" roughness={0.8} />
+          </mesh>
+          <mesh position={[-0.02, 0.17, 0]} rotation={[0.2, 0, 0.1]}>
+            <boxGeometry args={[0.15, 0.06, 0.14]} />
+            <meshStandardMaterial depthTest={false} color="#4a565e" />
+          </mesh>
+        </group>
+      )}
+      {tow > 0 && tow < 1 && (
+        <Line points={[[truck[0], 0.2, truck[2]], [wreck[0], 0.12, wreck[2]]]} color="#2f3540" lineWidth={1.2} depthTest={false} />
+      )}
+      {!resolved && <Debris position={[0, 0, 0]} count={Math.max(0, Math.round(6 * (1 - stage(fix, 0, 0.7))))} spread={0.35} color="#9aa6b0" />}
+      {working && !resolved && fix > 0.9 && <Sparks position={[0, 0.02, 0]} count={3} spread={0.1} />}
+    </group>
+  );
+};
+
+const QUEUE = 12;
+/** Boxes are unloaded onto a table; the queue of people collecting them shrinks. */
+const SupplyScene = ({ fix, resolved, anchor }: TemplateProps) => {
+  const boxes = resolved ? 2 : Math.max(2, Math.round(10 * Math.min(1, 0.3 + fix * 1.4)) - Math.round(fix * 6));
+  const queue = resolved ? 0 : Math.round(QUEUE * (1 - fix));
+  const table: Vec3 = [anchor[0] * 0.55, 0, anchor[2] * 0.55];
+  const away = Math.atan2(-table[2], -table[0]);
+  return (
+    <group>
+      <group position={table}>
+        <mesh position={[0, 0.1, 0]}>
+          <boxGeometry args={[0.36, 0.025, 0.14]} />
+          <meshStandardMaterial depthTest={false} color="#8a7356" />
+        </mesh>
+        {Array.from({ length: boxes }, (_, index) => (
+          <mesh key={index} position={[-0.14 + (index % 5) * 0.07, 0.15 + Math.floor(index / 5) * 0.06, 0]}>
+            <boxGeometry args={[0.06, 0.055, 0.06]} />
+            <meshStandardMaterial depthTest={false} color={index % 2 ? '#c9a46a' : '#b48f57'} />
+          </mesh>
+        ))}
+      </group>
+      {Array.from({ length: queue }, (_, index) => {
+        // A line of people leading away from the table, shortest at the front.
+        const distance = 0.28 + index * 0.1;
+        const sway = Math.sin(index * 1.9) * 0.05;
+        return (
+          <group key={index} position={[table[0] + Math.cos(away) * distance + sway, 0, table[2] + Math.sin(away) * distance - sway]}>
+            <mesh position={[0, 0.1, 0]}>
+              <cylinderGeometry args={[0.028, 0.034, 0.17, 6]} />
+              <meshStandardMaterial depthTest={false} color={['#6b7fa0', '#a0566b', '#5a8a6b', '#8a7b66'][index % 4] ?? '#6b7fa0'} />
+            </mesh>
+            <mesh position={[0, 0.22, 0]}>
+              <sphereGeometry args={[0.032, 8, 8]} />
+              <meshStandardMaterial depthTest={false} color="#e0b08c" />
+            </mesh>
+          </group>
+        );
+      })}
+    </group>
+  );
+};
+
+const GenericScene = ({ fix, working, resolved, anchor }: TemplateProps) => (
+  resolved ? null : (
+    <>
+      <WorkLight position={[anchor[0] * 0.55, 0, anchor[2] * 0.55 + 0.25]} />
+      {working && <Sparks position={[0, 0.12, 0]} count={6} spread={0.25} />}
+      <Debris position={[0, 0, 0]} count={Math.max(0, Math.round(6 * (1 - fix)))} spread={0.35} color="#6f5d43" />
+    </>
+  )
+);
+
+const TEMPLATE_SCENES: Record<ResponseTemplate, (props: TemplateProps) => ReactElement | null> = {
+  fire: FireScene,
+  flood: FloodScene,
+  structural: StructuralScene,
+  medical: MedicalScene,
+  power: PowerScene,
+  water: WaterScene,
+  traffic: TrafficScene,
+  supply: SupplyScene,
+  generic: GenericScene,
+};
+
+/** Where crews come from when none is on scene any more (live crews have driven home). */
+const DEFAULT_ANCHOR: Vec3 = [0.8, 0, 0.8];
+
+const ResponseScene3D = ({ scene }: { readonly scene: ResponseScene }) => {
+  const [wx, wz] = world(scene.tile.x, scene.tile.y);
+  const resolved = scene.phase === 'resolved';
+  const working = scene.crews.some((crew) => crew.state === 'working' && crew.onSceneMs >= CREW_WALK_MS);
+  const onScene = scene.crews.filter((crew) => crew.state !== 'enroute');
+  const anchor = onScene[0] ? parkedOffset(onScene[0], scene.tile) : DEFAULT_ANCHOR;
+  const showRing = !resolved && (scene.crews.length > 0 || scene.fix > 0);
+  const Template = TEMPLATE_SCENES[scene.template];
+  const showTemplate = onScene.length > 0 || resolved || scene.fix > 0;
+
+  return (
+    <group position={[wx, 0, wz]}>
+      {showRing && <FixProgressRing fix={scene.fix} />}
+
+      {onScene.map((crew, crewIndex) => {
+        const parked = parkedOffset(crew, scene.tile);
+        const count = CREW_PER_UNIT[crew.unitType];
+        return (
+          <group key={crew.vehicleId}>
+            {Array.from({ length: count }, (_, index) => {
+              const slot = crewSlot(parked, index, count, crewIndex, onScene.length);
+              const active = crew.state === 'working' && crew.onSceneMs >= CREW_WALK_MS;
+              return (
+                <group key={index}>
+                  <CrewMember
+                    from={parked}
+                    to={slot}
+                    onSceneMs={crew.onSceneMs}
+                    arrivalMs={crew.arrivalMs}
+                    unitType={crew.unitType}
+                    seed={crewIndex * 3 + index}
+                    done={crew.state === 'done'}
+                  />
+                  {active && scene.template === 'fire' && index < 2 && (
+                    <>
+                      <Hose from={parked} to={slot} />
+                      <WaterArc from={[slot[0], 0.25, slot[2]]} to={[0, 0.35, 0]} strength={scene.hazard} />
+                    </>
+                  )}
+                  {active && (scene.template === 'flood' || scene.template === 'water') && index === 0 && (
+                    <Hose from={[0, 0, 0]} to={parked} color="#3d4a56" />
+                  )}
+                  {active && scene.template === 'power' && index === 0 && (
+                    <Hose from={parked} to={[0.18, 0, -0.12]} color="#1d2328" />
+                  )}
+                </group>
+              );
+            })}
+          </group>
+        );
+      })}
+
+      {/* Staging: cones go down as soon as the first crew is out of the vehicle. */}
+      {onScene.length > 0 && !resolved && scene.template !== 'structural' && (
+        <group>
+          {[0, 1, 2, 3, 4, 5].map((index) => {
+            const angle = (index / 6) * Math.PI * 2 + 0.3;
+            return <Cone key={index} position={[Math.cos(angle) * 1.12, 0, Math.sin(angle) * 1.12]} />;
+          })}
+        </group>
+      )}
+
+      {showTemplate && <Template fix={scene.fix} working={working} resolved={resolved} anchor={anchor} />}
+
+    </group>
+  );
+};
+
+const ResponseVisuals3D = ({ scenes }: { readonly scenes: readonly ResponseScene[] }) => (
+  <group>
+    {scenes.map((scene) => (scene.phase === 'idle' || scene.phase === 'inspect' || scene.phase === 'resolved'
+      ? null
+      : <ResponseScene3D key={scene.incidentId} scene={scene} />))}
   </group>
 );
 
@@ -1690,11 +2171,16 @@ export const IncidentVisuals3D = (props: Props) => (
       const where = `${DISTRICT_LABELS[incident.district] ?? incident.district} · ${visual.tile.x},${visual.tile.y}`;
       const what = truncate(visual.spec?.summary ?? incident.summary, 46);
       const beaconHeight = Math.max(4.2, height + 2.2);
+      // Fire, water and damage shrink as crews work the incident down.
+      const response = props.responseScenes?.find((scene) => scene.incidentId === incident.id);
+      const responding = response !== undefined && response.phase !== 'idle' && response.phase !== 'inspect';
+      const hazardScale = responding ? 0.1 + 0.9 * response.hazard : 1;
+      const status = responding ? responseStatusText(response) : null;
 
       return (
         <group key={`${visual.kind}-${incident.id}`} position={[wx, 0, wz]}>
           <AttentionBeacon color={alert} height={beaconHeight} />
-          <group scale={scaleFor(visual.kind) * (0.88 + visual.intensity * 0.24)}>
+          <group scale={scaleFor(visual.kind) * (0.88 + visual.intensity * 0.24) * hazardScale}>
             <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
               <ringGeometry args={[0.72, 0.86, 40]} />
               <meshBasicMaterial depthTest={false} color={alert} transparent opacity={0.38} side={THREE.DoubleSide} />
@@ -1848,7 +2334,6 @@ export const IncidentVisuals3D = (props: Props) => (
                 </group>
               ))}
               <DenseSmoke position={[0.1, height, 0]} enabled={props.smokeEnabled} heavy />
-              <EmergencyVehicles center={[0, 0]} />
               <FlickerLight position={[0, 0.8, 0.3]} />
             </>
           )}
@@ -1860,7 +2345,6 @@ export const IncidentVisuals3D = (props: Props) => (
               <Flames position={[0, height * 0.64, 0.45]} scale={0.7} count={4} />
               <DenseSmoke position={[0, height + 0.05, 0]} enabled={props.smokeEnabled} heavy />
               <Crowd position={[0.62, 0, 0.6]} count={6} alarm />
-              <EmergencyVehicles center={[0, 0]} />
               <FlickerLight position={[0, height * 0.7, 0.25]} />
             </>
           )}
@@ -1911,7 +2395,6 @@ export const IncidentVisuals3D = (props: Props) => (
               <Flames position={[0, 0.2, 0.3]} scale={0.95} count={5} />
               <Debris position={[0.2, 0, 0.4]} count={8} spread={0.4} color="#4a4139" />
               <DenseSmoke position={[0.1, height + 0.1, 0]} enabled={props.smokeEnabled} heavy />
-              <EmergencyVehicles center={[0, 0]} />
               <FlickerLight position={[0, 0.9, 0.2]} color="#bfe8ff" intensity={1.8} />
             </>
           )}
@@ -1944,7 +2427,6 @@ export const IncidentVisuals3D = (props: Props) => (
               <Debris position={[0, 0, 0.48]} count={10} spread={0.45} color="#8a6a3c" />
               <DenseSmoke position={[0, 0.9, 0]} enabled={props.smokeEnabled} />
               <Crowd position={[0.75, 0, 0.62]} count={6} alarm />
-              <EmergencyVehicles center={[0, 0]} />
               <FlickerLight position={[0, 0.6, 0.3]} />
             </>
           )}
@@ -1997,7 +2479,6 @@ export const IncidentVisuals3D = (props: Props) => (
               <Line points={[[0, 0.22, 0.63], [0, 0.38, 0.63]]} color="#ff5d5d" lineWidth={2} />
               <DenseSmoke position={[0, height + 0.05, 0.2]} enabled={props.smokeEnabled} heavy />
               <Crowd position={[0.75, 0, 0.62]} count={7} alarm />
-              <EmergencyVehicles center={[0, 0]} />
               <FlickerLight position={[0, height * 0.7, 0.2]} />
             </>
           )}
@@ -2466,7 +2947,7 @@ export const IncidentVisuals3D = (props: Props) => (
           </group>
           <IncidentLabel
             title={truncate(incident.title, 30)}
-            subtitle={truncate(`${where} — ${what}`, 52)}
+            subtitle={truncate(status ?? `${where} — ${what}`, 52)}
             color={alert}
             position={[0, beaconHeight + 1.2, 0]}
           />
