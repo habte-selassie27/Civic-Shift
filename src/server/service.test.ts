@@ -1,12 +1,22 @@
+import { missionUnitType } from '../shared/types';
 import { describe, expect, it } from 'vitest';
 import {
   heartbeat,
+  joinCrew,
+  loadRush,
+  submitRushOperation,
+  pendingFlairChanges,
+  recordFlairSynced,
+  setCrewFlair,
   loadGame,
+  pinQaIncident,
   resolveDailyCycle,
   submitDispatch,
+  submitOperation,
   submitVote,
   type ServiceContext,
 } from './service';
+import { INCIDENT_VISUAL_SPECS } from '../shared/world/incidentVisuals';
 import { MemoryRepository } from './memory-repository';
 import type { GameSnapshot, TrustedIdentity } from '../shared/types';
 import { challengeIncidents, dailyChallengeFor } from '../shared/daily';
@@ -83,7 +93,9 @@ describe('service integration', () => {
     if (!result.ok) return;
     expect(result.value.myDispatch).toEqual({ incidentId: PRIMARY.id, resource: 'team' });
     expect(result.value.community.participants).toBe(1);
-    expect(result.value.resources.team).toBe(4);
+    // The pool is sized to today's incidents; one unit was spent.
+    expect(result.value.resources.team).toBe(result.value.pool!.start.team - 1);
+    expect(result.value.pool!.spentByMe.team).toBe(1);
     expect(result.value.player.username).toBe('alpha');
   });
 
@@ -105,7 +117,7 @@ describe('service integration', () => {
     expect(view.ok && view.value.community.dispatches).toBe(1);
   });
 
-  it('allows one dispatch and one directive vote per player per day', async () => {
+  it('allows repeat dispatches and vote changes per player per day', async () => {
     const repo = new MemoryRepository();
     const vote = await submitVote(repo, ctx(DAY_ONE, ALPHA), {
       cycleId: '2026-11-27',
@@ -121,7 +133,11 @@ describe('service integration', () => {
       directiveId: 'secure-future',
       idempotencyKey: 'vote-alpha-2',
     });
-    expect(second).toMatchObject({ ok: false, error: 'ALREADY_VOTED' });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.directives.myVote).toBe('secure-future');
+    expect(second.value.directives.votes['protect-people']).toBe(0);
+    expect(second.value.directives.votes['secure-future']).toBe(1);
     const dispatch = await submitDispatch(
       repo,
       ctx(DAY_ONE, ALPHA),
@@ -135,6 +151,8 @@ describe('service integration', () => {
     await loadGame(repo, ctx(DAY_ONE, null));
     await changeState(repo, (snapshot) => {
       snapshot.town.resources.team = 1;
+      // Both targets are urgent, so the last unit is not held in reserve.
+      for (const mission of snapshot.town.missions) mission.evolution = 1;
     });
     const [first, second] = await Promise.all([
       submitDispatch(
@@ -234,6 +252,185 @@ describe('service integration', () => {
     expect(view.value.leaderboard[0]?.score).toBeGreaterThanOrEqual(0);
   });
 
+  it('ranks the open shift live from server-confirmed points', async () => {
+    const repo = new MemoryRepository();
+    await submitDispatch(repo, ctx(DAY_ONE, ALPHA), dispatchRequest(PRIMARY.id, 'team', 'live-alpha'));
+    await changeState(repo, (snapshot) => {
+      snapshot.town.scoreEvents.push({
+        id: `${snapshot.town.cycle.id}:${PRIMARY.id}:first`,
+        cycleId: snapshot.town.cycle.id,
+        playerKey: ALPHA.playerKey,
+        incidentId: PRIMARY.id,
+        incidentTitle: PRIMARY.title,
+        kind: 'first-on-scene',
+        points: 5,
+        at: DAY_ONE.toISOString(),
+      });
+    });
+    const view = await loadGame(repo, ctx(DAY_ONE, ALPHA));
+    expect(view.ok).toBe(true);
+    if (!view.ok) return;
+    expect(view.value.leaderboardLive).toBe(true);
+    expect(view.value.leaderboard[0]).toMatchObject({ username: 'alpha', score: 5 });
+    expect(view.value.player.dailyScore).toBe(5);
+    expect(view.value.myRank).toBe(1);
+    expect(view.value.community.scoreFeed?.[0]).toMatchObject({ username: 'alpha', points: 5, text: `First crew at ${PRIMARY.title}` });
+  });
+
+  it('tops an undersized daily pool up exactly once, never refilling it later', async () => {
+    const repo = new MemoryRepository();
+    await submitDispatch(repo, ctx(DAY_ONE, ALPHA), dispatchRequest(PRIMARY.id, 'team', 'pool-alpha'));
+    // A town saved before pools were sized to the ten incidents.
+    await changeState(repo, (snapshot) => {
+      snapshot.town.poolVersion = 1;
+      snapshot.town.resources = { team: 4, kit: 2, generator: 1 };
+    });
+    const topped = await loadGame(repo, ctx(DAY_ONE, ALPHA));
+    expect(topped.ok).toBe(true);
+    if (!topped.ok) return;
+    const start = topped.value.pool!.start;
+    // Full size minus the one team already spent.
+    expect(topped.value.resources.team).toBe(start.team - 1);
+    expect(topped.value.resources.kit).toBe(start.kit);
+    // Spending later is never refilled by another read.
+    await changeState(repo, (snapshot) => { snapshot.town.resources.kit = 0; });
+    const later = await loadGame(repo, ctx(DAY_ONE, ALPHA));
+    expect(later.ok && later.value.resources.kit).toBe(0);
+  });
+
+  it('lets players join crews and shows live crew standings', async () => {
+    const repo = new MemoryRepository();
+    const joined = await joinCrew(repo, ctx(DAY_ONE, ALPHA), 'water');
+    expect(joined.ok).toBe(true);
+    if (!joined.ok) return;
+    expect(joined.value.crews?.mine).toBe('water');
+    // Changing again the same day is refused with a clear reason.
+    const again = await joinCrew(repo, ctx(DAY_ONE, ALPHA), 'fire');
+    expect(again).toMatchObject({ ok: false, error: 'CREW_LOCKED' });
+    await joinCrew(repo, ctx(DAY_ONE, BETA), 'grid');
+    await changeState(repo, (snapshot) => {
+      snapshot.town.scoreEvents.push({
+        id: 'live-water', cycleId: snapshot.town.cycle.id, playerKey: ALPHA.playerKey, incidentId: PRIMARY.id,
+        incidentTitle: PRIMARY.title, kind: 'fixed', points: 5, at: DAY_ONE.toISOString(),
+      });
+    });
+    const view = await loadGame(repo, ctx(DAY_ONE, BETA));
+    expect(view.ok).toBe(true);
+    if (!view.ok) return;
+    expect(view.value.crews?.live).toBe(true);
+    expect(view.value.crews?.standings[0]).toMatchObject({ id: 'water', score: 5, members: 1 });
+    expect(view.value.crews?.mine).toBe('grid');
+    expect(view.value.leaderboard[0]?.crew).toBe('water');
+    expect(view.value.community.scoreFeed?.[0]?.crew).toBe('water');
+  });
+
+  it('syncs crew flair only for players who opted in, and remembers what it set', async () => {
+    const repo = new MemoryRepository();
+    await joinCrew(repo, ctx(DAY_ONE, ALPHA), 'fire');
+    expect(await pendingFlairChanges(repo, SCOPE)).toEqual([]);
+    const on = await setCrewFlair(repo, ctx(DAY_ONE, ALPHA), true);
+    expect(on.ok && on.value.player.crewFlair).toBe(true);
+    expect(on.ok && on.value.player.crewFlairPreview).toBe('🔥 Fire Crew');
+    const pending = await pendingFlairChanges(repo, SCOPE);
+    expect(pending).toEqual([{ playerKey: ALPHA.playerKey, username: 'alpha', flair: expect.objectContaining({ text: '🔥 Fire Crew' }) }]);
+    await recordFlairSynced(repo, ctx(DAY_ONE, null), [{ playerKey: ALPHA.playerKey, text: '🔥 Fire Crew' }]);
+    expect(await pendingFlairChanges(repo, SCOPE)).toEqual([]);
+    // Opting out asks to remove only the flair the game set.
+    await setCrewFlair(repo, ctx(DAY_ONE, ALPHA), false);
+    expect(await pendingFlairChanges(repo, SCOPE)).toEqual([{ playerKey: ALPHA.playerKey, username: 'alpha', flair: null }]);
+  });
+
+  it('gives every player a private, identical Daily Rush and ranks the results', async () => {
+    const repo = new MemoryRepository();
+    expect(await loadRush(repo, ctx(DAY_ONE, ALPHA), false)).toMatchObject({ ok: false, error: 'RUSH_NOT_STARTED' });
+    const city = await loadGame(repo, ctx(DAY_ONE, ALPHA));
+    const alpha = await loadRush(repo, ctx(DAY_ONE, ALPHA), true);
+    const beta = await loadRush(repo, ctx(new Date(DAY_ONE.getTime() + 3_600_000), BETA), true);
+    expect(city.ok && alpha.ok && beta.ok).toBe(true);
+    if (!city.ok || !alpha.ok || !beta.ok) return;
+    // Same incidents and the same starting pool as the shared city, for everyone.
+    const ids = (view: typeof city.value) => view.incidents.map((incident) => incident.id).sort();
+    expect(ids(alpha.value)).toEqual(ids(city.value));
+    expect(ids(beta.value)).toEqual(ids(city.value));
+    expect(alpha.value.resources).toEqual(beta.value.resources);
+    expect(alpha.value.rush?.playerKey).toBe(ALPHA.playerKey);
+
+    // A rush action changes only that player's rush town.
+    const mission = alpha.value.missions[0]!;
+    const inspected = await submitRushOperation(repo, ctx(DAY_ONE, ALPHA), {
+      cycleId: alpha.value.cycleId, missionId: mission.id, action: 'inspect', effort: 1, doctrine: 'rescue', idempotencyKey: 'rush-inspect',
+    });
+    expect(inspected.ok).toBe(true);
+    if (!inspected.ok) return;
+    expect(inspected.value.missions.find((m) => m.id === mission.id)?.stage).toBe('deploy');
+    const cityAfter = await loadGame(repo, ctx(DAY_ONE, ALPHA));
+    expect(cityAfter.ok && cityAfter.value.missions.find((m) => m.id === mission.id)?.stage).toBe('locate');
+    const betaAfter = await loadRush(repo, ctx(DAY_ONE, BETA), false);
+    expect(betaAfter.ok && betaAfter.value.missions.find((m) => m.id === mission.id)?.stage).toBe('locate');
+
+    // Both entrants are on the rush board; the city view summarises it.
+    expect(cityAfter.ok && cityAfter.value.rushSummary?.entrants).toBe(2);
+
+    // After 30 minutes the rush is closed to new actions.
+    const late = await submitRushOperation(repo, ctx(new Date(DAY_ONE.getTime() + 31 * 60_000), ALPHA), {
+      cycleId: alpha.value.cycleId, missionId: alpha.value.missions[1]!.id, action: 'inspect', effort: 1, doctrine: 'rescue', idempotencyKey: 'rush-late',
+    });
+    expect(late).toMatchObject({ ok: false, error: 'RUSH_OVER' });
+    const final = await loadRush(repo, ctx(new Date(DAY_ONE.getTime() + 31 * 60_000), ALPHA), false);
+    expect(final.ok && final.value.rush?.result.finished).toBe(true);
+  });
+
+  it('lets a rush player use the whole pool (no fair-share cap when solo)', async () => {
+    const repo = new MemoryRepository();
+    const started = await loadRush(repo, ctx(DAY_ONE, ALPHA), true);
+    if (!started.ok) throw new Error(started.message);
+    let view = started.value;
+    let spent = 0;
+    // Send crews to every incident that needs 2+ units, until well past a city share.
+    for (const incident of view.incidents.filter((item) => item.demand >= 2)) {
+      const mission = view.missions.find((m) => m.incidentId === incident.id)!;
+      const vehicle = view.vehicles?.find((v) => v.available && v.type === missionUnitType(incident.category));
+      if (!vehicle || view.resources[incident.resource] < 2) continue;
+      for (const [action, key] of [['inspect', 'i'], ['deploy', 'd']] as const) {
+        const result = await submitRushOperation(repo, ctx(DAY_ONE, ALPHA), {
+          cycleId: view.cycleId, missionId: mission.id, action, effort: action === 'deploy' ? 2 : 1, doctrine: 'rescue',
+          idempotencyKey: `solo-${key}-${incident.id}`, ...(action === 'deploy' ? { vehicleId: vehicle.id } : {}),
+        });
+        if (!result.ok) {
+          // Only the need cap or reserve may refuse; never the fair-share cap.
+          expect(result.error).not.toBe('POOL_SHARE_USED');
+          break;
+        }
+        view = result.value;
+        if (action === 'deploy') spent += 2;
+      }
+      if (spent >= 8) break;
+    }
+    expect(spent).toBeGreaterThan(3);
+  });
+
+  it('shows the weekly season with banked points and today\'s live points', async () => {
+    const repo = new MemoryRepository();
+    await submitDispatch(repo, ctx(DAY_ONE, ALPHA), dispatchRequest(PRIMARY.id, 'team', 'season-alpha'));
+    await changeState(repo, (snapshot) => {
+      const alpha = snapshot.players[ALPHA.playerKey]!;
+      alpha.division = 'silver';
+      alpha.seasonId = '2026-11-23';
+      alpha.seasonPoints = 60;
+      snapshot.town.scoreEvents.push({
+        id: 'season-live', cycleId: snapshot.town.cycle.id, playerKey: ALPHA.playerKey, incidentId: PRIMARY.id,
+        incidentTitle: PRIMARY.title, kind: 'fixed', points: 5, at: DAY_ONE.toISOString(),
+      });
+    });
+    const view = await loadGame(repo, ctx(DAY_ONE, ALPHA));
+    expect(view.ok).toBe(true);
+    if (!view.ok) return;
+    expect(view.value.season).toMatchObject({
+      id: '2026-11-23', division: 'silver', points: 60, today: 5, promoteAt: 250, keepAt: 40, rank: 1, shieldAvailable: true,
+    });
+    expect(view.value.season?.standings[0]).toMatchObject({ username: 'alpha', points: 65 });
+  });
+
   it('rejects invalid cycle identifiers without mutating shared state', async () => {
     const repo = new MemoryRepository();
     const result = await submitDispatch(repo, ctx(DAY_ONE, ALPHA), {
@@ -305,6 +502,60 @@ describe('service integration', () => {
     if (!bAfter.ok) return;
     expect(bAfter.value.community.participants).toBe(1);
     expect(bAfter.value.myDispatch).toBeNull();
+  });
+
+  it('pins a QA incident as a real repairable target, not a visual ghost', async () => {
+    const repo = new MemoryRepository();
+    const qa = (identity: TrustedIdentity | null): ServiceContext => ({
+      scope: 'install:local', now: DAY_ONE, identity,
+    });
+    const loaded = await loadGame(repo, qa(ALPHA));
+    expect(loaded.ok).toBe(true);
+    const spec = INCIDENT_VISUAL_SPECS.find((item) => !CHALLENGE.incidentIds.includes(item.id));
+    expect(spec).toBeDefined();
+    const number = spec!.number;
+
+    const pinned = await pinQaIncident(repo, qa(ALPHA), number);
+    expect(pinned.ok).toBe(true);
+    if (!pinned.ok) return;
+    expect(pinned.value.incidents.some((item) => item.id === spec!.id)).toBe(true);
+    const mission = pinned.value.missions.find((item) => item.incidentId === spec!.id);
+    expect(mission).toBeDefined();
+
+    // The pinned target accepts the same operations as any daily incident.
+    const inspected = await submitOperation(repo, qa(ALPHA), {
+      cycleId: pinned.value.cycleId,
+      missionId: mission!.id,
+      action: 'inspect',
+      effort: 1,
+      doctrine: 'rescue',
+      idempotencyKey: 'qa-pin-inspect',
+    });
+    expect(inspected.ok).toBe(true);
+
+    // Only one untouched QA target is kept; a new pin replaces the old one.
+    const other = INCIDENT_VISUAL_SPECS.find(
+      (item) => item.id !== spec!.id && !CHALLENGE.incidentIds.includes(item.id),
+    )!;
+    const replaced = await pinQaIncident(repo, qa(ALPHA), other.number);
+    expect(replaced.ok).toBe(true);
+    if (!replaced.ok) return;
+    expect(replaced.value.incidents.some((item) => item.id === other.id)).toBe(true);
+    expect(replaced.value.incidents.some((item) => item.id === spec!.id)).toBe(false);
+
+    const removed = await pinQaIncident(repo, qa(ALPHA), other.number, true);
+    expect(removed.ok).toBe(true);
+    if (removed.ok) {
+      expect(removed.value.incidents.some((item) => item.id === other.id)).toBe(false);
+      expect(removed.value.missions.some((item) => item.incidentId === other.id)).toBe(false);
+    }
+  });
+
+  it('refuses to pin QA incidents on production installs', async () => {
+    const repo = new MemoryRepository();
+    await loadGame(repo, ctx(DAY_ONE, ALPHA));
+    const result = await pinQaIncident(repo, ctx(DAY_ONE, ALPHA), 1);
+    expect(result).toMatchObject({ ok: false, error: 'INVALID_ACTION' });
   });
 
   it('creates an isolated town per installation scope', async () => {
