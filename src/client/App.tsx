@@ -26,6 +26,9 @@ type Panel = 'report' | 'history' | 'standings' | 'help' | null;
 export const App = () => {
   const { view, loading, busy, notice, load, operate, vote, setNotice } = useGame();
   const audio = useAudio();
+  const [previewIncident, setPreviewIncident] = useState<number | null>(null);
+  // Preview state is in-memory only: it never touches server-authoritative data.
+  const demo = useMemo(() => (view ? buildIncidentDemo(view, previewIncident) : null), [view, previewIncident]);
   // Ambient sound follows the same derived world state as the renderer.
   const incidentPressure = view
     ? Math.min(1, view.incidents.filter((incident) => incident.committed < incident.demand).length / 6)
@@ -54,7 +57,12 @@ export const App = () => {
     if (!view) return;
     const seen = audioStateRef.current;
     const escalation = view.escalationLevel;
-    for (const incident of view.incidents) {
+    // While a preview is active it stands in for any real incident with the
+    // same id, so the map, the panel and the audio all describe one event.
+    const displayedIncidents = demo
+      ? [...view.incidents.filter((incident) => incident.id !== demo.incident.id), demo.incident]
+      : view.incidents;
+    for (const incident of displayedIncidents) {
       const mission = view.missions.find((item) => item.incidentId === incident.id);
       const arrived = incident.landedCapacity > 0;
       const work = (mission?.workUnits ?? 0) + (mission?.repairUnits ?? 0);
@@ -91,12 +99,12 @@ export const App = () => {
       });
     }
     for (const id of seen.keys()) {
-      if (!view.incidents.some((incident) => incident.id === id)) {
+      if (!displayedIncidents.some((incident) => incident.id === id)) {
         audio.stopIncidentAudio(id);
         seen.delete(id);
       }
     }
-  }, [view, audio.playIncidentAudio, audio.stopIncidentAudio]);
+  }, [view, demo, audio.playIncidentAudio, audio.stopIncidentAudio]);
 
   const quality = useQuality();
   const [perf, setPerf] = useState<PerfSample | null>(null);
@@ -104,7 +112,6 @@ export const App = () => {
   const [wideMap, setWideMap] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [viewOptionsOpen, setViewOptionsOpen] = useState(false);
-  const [previewIncident, setPreviewIncident] = useState<number | null>(null);
   const [responseDemoOn, setResponseDemoOn] = useState(false);
   const [responseTick, setResponseTick] = useState(() => Date.now());
   const [cameraLocked, setCameraLocked] = useState(false);
@@ -114,9 +121,9 @@ export const App = () => {
   const [resetting, setResetting] = useState(false);
 
   useEffect(() => {
-    const incident = view?.incidents.find((item) => item.id === incidentId);
+    const incident = demo?.incident ?? view?.incidents.find((item) => item.id === incidentId);
     audio.setIncidentFocus(incident?.tile ?? null);
-  }, [incidentId, view?.incidents, audio.setIncidentFocus]);
+  }, [incidentId, view?.incidents, demo, audio.setIncidentFocus]);
 
   const [buildingId, setBuildingId] = useState<string | null>(null);
   const [focus, setFocus] = useState<{ x: number; y: number } | null>(null);
@@ -133,9 +140,6 @@ export const App = () => {
   const tutorialChecked = useRef(false);
   const districtTimer = useRef<number | null>(null);
   const cameraControls = useRef<CameraControls | null>(null);
-  // Hooks must run in the same order on every render, including the initial
-  // loading render where `view` is still null.
-  const demo = useMemo(() => (view ? buildIncidentDemo(view, previewIncident) : null), [view, previewIncident]);
 
   useEffect(() => {
     if (!previewIncident && !responseDemoOn) return;
@@ -352,6 +356,8 @@ export const App = () => {
         onToggleMute={audio.toggleMute}
         onIncreaseVolume={audio.increaseVolume}
         onDecreaseVolume={audio.decreaseVolume}
+        onQaReset={() => { void resetGame(); }}
+        resetting={resetting}
         compact={focusMode}
       />
 
@@ -360,6 +366,8 @@ export const App = () => {
           view={view}
           selectedId={missionId}
           onSelect={(id, incident) => {
+            setPreviewIncident(null);
+            setResponseDemoOn(false);
             setMissionId(id);
             setIncidentId(incident);
             setBuildingId(null);
@@ -456,7 +464,7 @@ export const App = () => {
                 >
                   {resetting ? 'Resetting…' : 'QA reset'}
                 </button>
-                <button className="btn btn--small" onClick={() => { if (incidentId) cameraControls.current?.focusIncident(incidentId); }}>Focus incident</button>
+                <button className="btn btn--small" onClick={() => { const id = demo?.incident.id ?? incidentId; if (id) cameraControls.current?.focusIncident(id); }}>Focus incident</button>
                 <button className="btn btn--small" onClick={() => setFocusMode((value) => !value)} aria-pressed={focusMode}>
                   {focusMode ? 'Exit focus' : 'Focus city'}
                 </button>
@@ -526,6 +534,7 @@ export const App = () => {
         {!focusMode && <InspectorPanel
           view={view}
           incidentId={incidentId}
+          previewIncident={demo?.incident ?? null}
           buildingId={buildingId}
           busy={busy}
           unitId={unitId}
@@ -547,6 +556,7 @@ export const App = () => {
       <ActionBar
         view={view}
         mission={mission}
+        preview={demo ? { title: demo.incident.title } : null}
         doctrine={doctrine}
         effort={effort}
         selectedVehicleId={unitId}

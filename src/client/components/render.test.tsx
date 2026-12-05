@@ -302,6 +302,47 @@ describe('client component rendering', () => {
     expect(actions).toContain('data-tutorial="actionbar"');
   });
 
+  it('lets an incident preview drive the inspector and action bar', () => {
+    const view = makeView();
+    const demo = buildIncidentDemo(view, 1);
+    expect(demo).not.toBeNull();
+    const other = view.incidents[1] ?? null;
+    const inspector = renderToStaticMarkup(
+      <InspectorPanel
+        view={view}
+        incidentId={other?.id ?? null}
+        previewIncident={demo!.incident}
+        buildingId={null}
+        onBuildingAction={() => undefined}
+        roadKey={null}
+        onRoadAction={() => undefined}
+        unitId={null}
+        busy={false}
+      />,
+    );
+    expect(inspector).toContain(demo!.incident.title);
+    if (other && other.title !== demo!.incident.title) {
+      expect(inspector).not.toContain(other.title);
+    }
+    const actions = renderToStaticMarkup(
+      <ActionBar
+        view={view}
+        mission={view.missions[0] ?? null}
+        preview={{ title: demo!.incident.title }}
+        doctrine="rescue"
+        effort={1}
+        onDoctrine={() => undefined}
+        onEffort={() => undefined}
+        onAction={() => undefined}
+        busy={false}
+      />,
+    );
+    expect(actions).toContain(demo!.incident.title);
+    expect(actions).toContain('Preview mode');
+    expect(actions).toContain('Preview only');
+    expect(actions).not.toContain('More options');
+  });
+
   it('renders the first-run tutorial with the three-step loop', () => {
     const html = renderToStaticMarkup(<FirstRunTutorial onDone={() => undefined} />);
     expect(TUTORIAL_STEPS).toHaveLength(3);

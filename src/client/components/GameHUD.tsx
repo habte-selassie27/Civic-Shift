@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { GameView } from '../../shared/api';
+import type { GameView, ViewIncident } from '../../shared/api';
 import { DISTRICT_LABELS, RESOURCE_SHORT, SEVERITY_LABEL } from '../../shared/constants';
 import { CITY, DISTRICTS } from '../../shared/city';
 import { DOCTRINE_LABELS, ROLE_TOOL_LABELS, missionUnitType } from '../../shared/types';
@@ -51,6 +51,8 @@ export const TopBar = ({
   volume = 0.7,
   onIncreaseVolume,
   onDecreaseVolume,
+  onQaReset,
+  resetting = false,
   compact = false,
 }: {
   readonly view: GameView;
@@ -60,6 +62,8 @@ export const TopBar = ({
   readonly volume?: number;
   readonly onIncreaseVolume?: () => void;
   readonly onDecreaseVolume?: () => void;
+  readonly onQaReset?: () => void;
+  readonly resetting?: boolean;
   readonly compact?: boolean;
 }) => (
   <header className="hud-top">
@@ -132,6 +136,16 @@ export const TopBar = ({
       </div>
       {!compact && (
         <>
+          {view.unlimitedActions && onQaReset && (
+            <button
+              className="btn btn--small btn--primary"
+              title="Clear today's shared state and load a fresh 10-incident shift"
+              disabled={resetting}
+              onClick={onQaReset}
+            >
+              {resetting ? 'Resetting…' : 'QA reset'}
+            </button>
+          )}
           <button className="btn btn--small" onClick={() => onPanel('report')}>Report</button>
           <button className="btn btn--small" onClick={() => onPanel('history')}>History</button>
           <button className="btn btn--small" onClick={() => onPanel('standings')}>Standings</button>
@@ -251,6 +265,7 @@ export const MissionBoard = ({
 export const InspectorPanel = ({
   view,
   incidentId,
+  previewIncident,
   buildingId,
   onBuildingAction,
   roadKey,
@@ -261,6 +276,7 @@ export const InspectorPanel = ({
 }: {
   readonly view: GameView;
   readonly incidentId: string | null;
+  readonly previewIncident?: ViewIncident | null;
   readonly buildingId: string | null;
   readonly onBuildingAction: (
     action: 'survey' | 'repair-building' | 'evacuate',
@@ -271,7 +287,7 @@ export const InspectorPanel = ({
   readonly busy: boolean;
   readonly onVehicleCancel?: ((vehicleId: string) => void) | undefined;
 }) => {
-  const incident = view.incidents.find((item) => item.id === incidentId);
+  const incident = previewIncident ?? view.incidents.find((item) => item.id === incidentId);
   const building = buildingId
     ? CITY.buildings.find((item) => item.id === buildingId)
     : undefined;
@@ -432,6 +448,7 @@ export const InspectorPanel = ({
 export const ActionBar = ({
   view,
   mission,
+  preview = null,
   doctrine,
   effort,
   onDoctrine,
@@ -442,6 +459,7 @@ export const ActionBar = ({
 }: {
   readonly view: GameView;
   readonly mission: Mission | null;
+  readonly preview?: { readonly title: string } | null;
   readonly doctrine: DispatchDoctrine;
   readonly effort: number;
   readonly onDoctrine: (value: DispatchDoctrine) => void;
@@ -491,7 +509,7 @@ export const ActionBar = ({
     readonly disabled: boolean;
     readonly reason: string;
   } | null =
-    !mission
+    preview || !mission
       ? null
       : mission.stage === 'locate'
         ? { action: 'inspect' as const, label: '1. Inspect the problem', disabled: ap < 1 || busy, reason: 'No action points left today.' }
@@ -521,27 +539,34 @@ export const ActionBar = ({
   return (
     <footer className="hud-actionbar" aria-label="Action bar" data-tutorial="actionbar">
       <div className="hud-actionbar__context">
-        <strong>{mission ? mission.title : 'Pick one operation on the left'}</strong>
-        <span>{mission ? `Step ${stageIndex(mission) + 1} of 4 · ${STAGE_LABELS[mission.stage]}` : 'You only need to help with one incident.'}</span>
+        <strong>{preview ? preview.title : mission ? mission.title : 'Pick one operation on the left'}</strong>
+        <span>
+          {preview
+            ? 'Preview mode · exit preview to take action'
+            : mission
+              ? `Step ${stageIndex(mission) + 1} of 4 · ${STAGE_LABELS[mission.stage]}`
+              : 'You only need to help with one incident.'}
+        </span>
       </div>
 
       <div className="hud-guidance">
         <span className="hud-guidance__label">YOUR NEXT STEP</span>
         <button
           className="btn btn--primary btn--guided"
-          disabled={!next || next.disabled}
+          disabled={preview !== null || !next || next.disabled}
           onClick={() => next && onAction(next.action)}
         >
-          {busy ? 'Working…' : next ? next.label : 'Select an operation'}
+          {preview ? 'Preview only' : busy ? 'Working…' : next ? next.label : 'Select an operation'}
         </button>
-        {next?.disabled && !busy && <span className="hud-guidance__reason">{next.reason}</span>}
+        {!preview && next?.disabled && !busy && <span className="hud-guidance__reason">{next.reason}</span>}
         <div className="mission-steps hud-guidance__steps" aria-hidden="true">
           {[0, 1, 2, 3].map((step) => (
-            <span key={step} className={mission && step <= stageIndex(mission) ? 'is-done' : ''} />
+            <span key={step} className={!preview && mission && step <= stageIndex(mission) ? 'is-done' : ''} />
           ))}
         </div>
       </div>
 
+      {!preview && (
       <div className="hud-actionbar__controls">
         <button className="btn btn--small" onClick={() => setAdvanced((value) => !value)}>
           {advanced ? 'Hide options' : 'More options'}
@@ -589,6 +614,7 @@ export const ActionBar = ({
           </>
         )}
       </div>
+      )}
     </footer>
   );
 };
