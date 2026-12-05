@@ -15,6 +15,14 @@ import { CITY_GRAPH } from './road-graph';
 import { effectiveBlockedRoadKeys } from './environment';
 import { WORK_DURATION_MS, vehiclePoseAt } from './vehicles';
 
+/**
+ * Response pacing. Every crew sent to an incident works FULL_FIX_MS on scene
+ * and fixes as many units of the demand as it carries. Send enough units
+ * together and the incident is fully fixed two minutes after they arrive;
+ * send too few and it waits for the next crew.
+ */
+export const FULL_FIX_MS = 120_000;
+
 /** Required unit type for an incident. */
 export const requiredUnitFor = (category: IncidentCategory): UnitType => missionUnitType(category);
 
@@ -59,6 +67,8 @@ export type DispatchRequest = {
   readonly operationId: string;
   readonly ownerKey: string;
   readonly nowMs: number;
+  /** Work units this vehicle carries; sets its share of the on-scene work. */
+  readonly units?: number | undefined;
 };
 
 /** Closures, damage AND flood water that is actually above road level. */
@@ -148,7 +158,12 @@ export const applyDispatchVehicle = (
 
   const speed = vehicle.speed > 0 ? vehicle.speed : 3;
   const travelDurationMs = Math.max(600, Math.round((routeDistance / speed) * 1000));
-  const workDurationMs = WORK_DURATION_MS[vehicle.type];
+  const units = Math.max(1, request.units ?? vehicle.units);
+  // Incident work is paced to the two-minute full fix; standalone road and
+  // building jobs keep their short fixed durations.
+  const workDurationMs = incidentTile(town, scenario, request.incidentId) !== null
+    ? FULL_FIX_MS
+    : WORK_DURATION_MS[vehicle.type];
   const startedAtIso = new Date(request.nowMs).toISOString();
   const targetTile = incidentTile(town, scenario, request.incidentId);
   const destNode = graph.nodes.find((n) => n.id === targetNodeId);
@@ -157,6 +172,7 @@ export const applyDispatchVehicle = (
   const idx = town.vehicles.findIndex((v) => v.id === vehicle.id);
   const updated: Vehicle = {
     ...vehicle,
+    units,
     status: 'dispatched',
     available: false,
     phase: 'outbound',
@@ -387,6 +403,7 @@ export const applyVehicleWork = (
   mission.runtimeSeverity = reduceSeverity(runtime);
 
   void atMs;
+
 };
 
 const incidentOnRoad = (x: number, y: number): boolean =>
