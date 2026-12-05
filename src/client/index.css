@@ -366,22 +366,6 @@ h3 { font-size: 15px; }
 .empty { color: var(--text-muted); font-size: 13px; padding: var(--space-4); text-align: center; }
 
 /* Feedback */
-.toast {
-  position: fixed;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  z-index: 20;
-  background: var(--surface-raised);
-  border: 1px solid var(--accent);
-  color: var(--text);
-  padding: 10px 16px;
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-float);
-  font-size: 13px;
-  max-width: calc(100vw - 32px);
-  text-align: center;
-}
 .error-box { border: 1px solid #7a4141; background: #2b1d20; color: #ffd6d6; border-radius: var(--radius-sm); padding: var(--space-3); font-size: 13px; }
 .loading { color: var(--text-muted); padding: var(--space-7) 0; text-align: center; }
 
@@ -594,14 +578,6 @@ h3 { font-size: 15px; }
 .audio-row input { width: 100%; accent-color: #f2a65a; }
 .audio-row b { text-align: right; font-variant-numeric: tabular-nums; }
 .audio-toggles { display: flex; gap: 6px; margin-top: 10px; }
-.audio-captions {
-  position: fixed; left: 50%; bottom: 54px; transform: translateX(-50%); z-index: 39;
-  width: min(760px, 92vw); padding: 8px 12px;
-  background: rgba(8,16,24,0.92); border: 1px solid var(--border-strong, #3a4b57);
-  border-radius: var(--radius, 8px); pointer-events: none;
-}
-.audio-captions p { margin: 2px 0; font-size: 12px; color: #dbe6ec; line-height: 1.35; }
-.audio-captions b { color: #f2a65a; font-size: 10px; letter-spacing: 0.06em; }
 
 .hud-stat--timer { color: var(--accent-strong, #ffd08a); border-color: rgba(242,166,90,0.45); font-variant-numeric: tabular-nums; }
 .hud-stat--alert { color: #f0a0a0; border-color: rgba(240,120,120,0.5); }
@@ -805,3 +781,81 @@ h3 { font-size: 15px; }
 @media (prefers-reduced-motion: reduce) {
   .emergency-light--a, .emergency-light--b, .work-sparkle { animation: none; }
 }
+
+.mission-card__stage--fixed { color: var(--success); }
+
+/* Game-style notification feed over the map's top-left corner. */
+.world-panel { position: relative; }
+.game-feed {
+  position: absolute; top: 10px; left: 10px; z-index: 15;
+  display: flex; flex-direction: column; gap: 6px;
+  width: min(420px, calc(100% - 90px));
+  pointer-events: none;
+}
+.game-feed > div { display: flex; flex-direction: column; gap: 6px; }
+.game-feed__item {
+  margin: 0; padding: 7px 10px;
+  font: inherit; font-size: 12px; line-height: 1.35; text-align: left; color: #dbe6ec;
+  background: rgba(8, 16, 24, 0.88);
+  border: 1px solid var(--border-strong, #3a4b57); border-left: 3px solid var(--accent, #f2a65a);
+  border-radius: var(--radius-sm, 6px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  animation: game-feed-in 180ms ease-out;
+}
+button.game-feed__item { pointer-events: auto; cursor: pointer; }
+.game-feed__item b { font-size: 10px; letter-spacing: 0.06em; margin-right: 4px; color: #f2a65a; }
+.game-feed__item--error { border-left-color: #f07878; }
+.game-feed__item--error b { color: #f07878; }
+.game-feed__item--success { border-left-color: var(--success, #69c99a); }
+.game-feed__item--success b { color: var(--success, #69c99a); }
+.game-feed__item--points { border-left-color: #f2c94c; }
+.game-feed__item--points b { color: #f2c94c; font-size: 12px; }
+.game-feed__item--mine { border-color: #f2c94c; background: rgba(40, 32, 8, 0.9); }
+@keyframes game-feed-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .game-feed__item { animation: none; } }
+
+.standings__feed-title { margin: 14px 0 6px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.hud-actionbar__share { font-size: 11px; color: var(--text-muted); align-self: center; white-space: nowrap; }
+
+.hud-stat--crew { border: 1px solid; border-radius: 999px; padding: 1px 8px; }
+.crews-card__mine { margin: 0 0 12px; padding: 8px 10px; border: 1px solid; border-radius: var(--radius-sm, 6px); font-size: 13px; }
+.crews-card__join { margin: 0 0 12px; display: grid; gap: 8px; font-size: 13px; }
+.crews-card__join p { margin: 0; }
+.crews-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.crews-list__item { display: grid; grid-template-columns: 32px 1fr auto auto; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border, #2c3a44); border-left: 4px solid; border-radius: var(--radius-sm, 6px); }
+.crews-list__item.is-mine { background: rgba(242, 201, 76, 0.08); }
+.crews-list__place { font-weight: 700; color: var(--text-muted); }
+.crews-list__name { display: grid; gap: 2px; min-width: 0; }
+.crews-list__name small { color: var(--text-muted); font-size: 11px; }
+.crews-list__bar { display: block; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.crews-list__bar span { display: block; height: 100%; transition: width 400ms ease; }
+.crews-list__score { font-weight: 700; }
+
+.crews-card__flair { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 10px 0; padding: 10px; border: 1px dashed var(--border-strong, #3a4b57); border-radius: var(--radius-sm, 6px); }
+.crews-card__flair small { display: block; color: var(--text-muted); font-size: 11px; margin-top: 4px; line-height: 1.5; }
+.crews-card__flair-chip { display: inline-block; padding: 0 6px; border-radius: 3px; color: #10161c; font-weight: 600; }
+
+.btn--rush { border-color: #f2c94c; color: #f2c94c; }
+.rush-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  margin: 6px 0; padding: 8px 12px;
+  border: 1px solid #f2c94c; border-radius: var(--radius-sm, 6px);
+  background: rgba(40, 32, 8, 0.85); font-size: 13px;
+}
+.rush-banner__title { color: #f2c94c; letter-spacing: 0.08em; font-size: 12px; }
+.rush-banner__clock { font-size: 16px; font-weight: 700; color: #fff; }
+.rush-banner.is-urgent { border-color: #f07878; }
+.rush-banner.is-urgent .rush-banner__clock { color: #f07878; }
+.rush-banner.is-finished { border-color: var(--success, #69c99a); background: rgba(10, 36, 24, 0.85); }
+
+.season-card__points { margin: 0 0 8px; font-size: 14px; }
+.season-card__points b { font-size: 22px; }
+.season-card__points small { color: var(--text-muted); }
+.season-progress { position: relative; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.08); overflow: visible; margin: 6px 0; }
+.season-progress__fill { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, #c08a4a, #f2c94c); transition: width 400ms ease; }
+.season-progress__keep { position: absolute; top: -3px; width: 2px; height: 16px; background: #f07878; }
+.season-card__shield { font-size: 12px; margin: 8px 0; }
+.season-divisions { list-style: none; padding: 0; margin: 10px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; }
+.season-divisions li { display: grid; gap: 2px; padding: 6px 8px; border: 1px solid var(--border, #2c3a44); border-radius: var(--radius-sm, 6px); font-size: 12px; }
+.season-divisions li.is-mine { border-color: #f2c94c; }
+.season-divisions small { color: var(--text-muted); font-size: 10px; }
