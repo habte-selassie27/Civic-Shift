@@ -19,6 +19,8 @@ export interface GameRepository {
   commit(scope: string, expectedVersion: number, snapshot: GameSnapshot): Promise<boolean>;
   readPresence(scope: string): Promise<Record<string, PresenceEntry>>;
   writePresence(scope: string, playerKey: string, entry: PresenceEntry): Promise<void>;
+  /** Optional: let a scope's keys expire (private Daily Rush towns). */
+  expire?(scope: string, seconds: number): Promise<void>;
 }
 
 export const keyBuilder = (scope: string) => ({
