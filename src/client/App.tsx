@@ -541,7 +541,7 @@ export const App = () => {
                       key={item.id}
                       className={`game-feed__item game-feed__item--points${item.username === view?.player.username ? ' game-feed__item--mine' : ''}`}
                     >
-                      <b>+{item.points}</b> {item.crew ? `${crewById(item.crew).emoji} ` : ''}u/{item.username} · {item.text}
+                      <b>{item.points < 0 ? `−${-item.points}` : `+${item.points}`}</b> {item.crew ? `${crewById(item.crew).emoji} ` : ''}u/{item.username} · {item.text}
                     </p>
                   ))}
                 </div>

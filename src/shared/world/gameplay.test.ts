@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { applyOperation, applyIncidentDamage, createMissions, createTown, resolveCycle } from '../engine';
 import { SCENARIO_BY_ID } from '../scenarios';
-import type { OperationInput, ScenarioDefinition, TownState, TrustedIdentity } from '../types';
+import type { GameSnapshot, OperationInput, ScenarioDefinition, TownState, TrustedIdentity } from '../types';
+import { LIVE_POINTS, liveScoresFor } from '../liveScore';
 import { supportUnitType } from '../types';
 import { CITY_GRAPH } from './road-graph';
 import { applyDispatchVehicle, FULL_FIX_MS, settleVehicles } from './dispatch';
@@ -346,5 +347,52 @@ describe('Multiple players contributing to one objective', () => {
     expect(m.contributors).toContain('t2_alice');
     expect(m.contributors).toContain('t2_bob');
     expect(m.workUnits).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// ============ Over-capacity is charged to the player who caused it ============
+
+describe('Overcommitting an incident', () => {
+  const BOB: TrustedIdentity = { playerKey: 't2_bob', username: 'bob' };
+  const deploy = (snapshot: GameSnapshot, who: TrustedIdentity, missionId: string, vehicleId: string, effort: number, key: string) =>
+    applyOperation(snapshot, {
+      cycleId: snapshot.town.cycle.id, missionId, action: 'deploy', effort, doctrine: 'fortify', vehicleId, idempotencyKey: key,
+    }, who, NOW);
+
+  it('charges only the sender, only for units beyond the outstanding need, and only once', () => {
+    // A QA town lifts AP and pool limits so the capacity rule is tested on its own.
+    const { town, scenario } = snapshotFor('broken-crossing');
+    town.scope = 'sub:civic_shift_dev';
+    const incident = scenario.incidents.find((i) => i.id === 'east-bridge')!; // demand 4
+    const mission = town.missions.find((m) => m.incidentId === incident.id)!;
+    const engineers = town.vehicles.filter((v) => v.type === 'engineer' && v.available);
+    expect(engineers.length).toBeGreaterThanOrEqual(2);
+
+    const inspected = applyOperation({ town, players: {}, leaderboard: {} }, {
+      cycleId: town.cycle.id, missionId: mission.id, action: 'inspect', effort: 1, doctrine: 'fortify', idempotencyKey: 'insp',
+    }, IDENTITY, NOW);
+    expect(inspected.ok).toBe(true);
+    if (!inspected.ok) return;
+
+    // Alice fills 3 of the 4 units needed: within capacity, no penalty.
+    const alice = deploy(inspected.value, IDENTITY, mission.id, engineers[0]!.id, 3, 'alice-1');
+    expect(alice.ok).toBe(true);
+    if (!alice.ok) return;
+    expect(alice.value.town.scoreEvents.filter((e) => e.kind === 'overcommit')).toEqual([]);
+
+    // Bob sends 3 when only 1 is still needed: 2 excess units, charged to Bob alone.
+    const bob = deploy(alice.value, BOB, mission.id, engineers[1]!.id, 3, 'bob-1');
+    expect(bob.ok).toBe(true);
+    if (!bob.ok) return;
+    const penalties = bob.value.town.scoreEvents.filter((e) => e.kind === 'overcommit');
+    expect(penalties).toHaveLength(1);
+    expect(penalties[0]).toMatchObject({ playerKey: 't2_bob', incidentId: incident.id, points: -2 * LIVE_POINTS.overcommitPerUnit });
+    // A penalty never pushes a day's score below zero, and never touches Alice.
+    expect(liveScoresFor(bob.value.town).get('t2_bob')).toBe(0);
+    expect(liveScoresFor(bob.value.town).get('t2_alice') ?? 0).toBe(0);
+
+    // Replaying Bob's request is rejected and charges nothing more.
+    const replay = deploy(bob.value, BOB, mission.id, engineers[1]!.id, 3, 'bob-1');
+    if (replay.ok) expect(replay.value.town.scoreEvents.filter((e) => e.kind === 'overcommit')).toHaveLength(1);
   });
 });

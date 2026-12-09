@@ -5,6 +5,10 @@ import type { GameView } from '../../shared/api';
 import { gradeLabel } from '../../shared/api';
 import { RESOURCE_LABELS } from '../../shared/constants';
 
+/** The shift in progress shows as "Today"; finalized days keep their date. */
+const isToday = (view: GameView, cycleId: string): boolean =>
+  view.status === 'open' && cycleId === view.cycleId;
+
 export const HistoryView = ({ view }: { readonly view: GameView }) => (
   <div className="column">
     <section className="card">
@@ -17,10 +21,10 @@ export const HistoryView = ({ view }: { readonly view: GameView }) => (
           <tbody>
             {view.player.history.map((entry, index) => (
               <tr key={`${entry.cycleId}-${index}`}>
-                <td className="tabular">{entry.cycleId}</td>
+                <td className="tabular">{isToday(view, entry.cycleId) ? 'Today' : entry.cycleId}</td>
                 <td>{entry.incidentTitle}</td>
                 <td>{RESOURCE_LABELS[entry.resource]}</td>
-                <td>{entry.grade === 'pending' ? 'Pending' : gradeLabel[entry.grade]}</td>
+                <td>{entry.grade === 'pending' ? (isToday(view, entry.cycleId) ? 'In progress' : 'Pending') : gradeLabel[entry.grade]}</td>
                 <td className="tabular">{entry.points}</td>
               </tr>
             ))}
@@ -38,7 +42,7 @@ export const HistoryView = ({ view }: { readonly view: GameView }) => (
           <tbody>
             {view.history.map((entry) => (
               <tr key={entry.cycleId}>
-                <td className="tabular">{entry.cycleId}</td>
+                <td className="tabular">{isToday(view, entry.cycleId) ? 'Today' : entry.cycleId}</td>
                 <td>{entry.scenarioTitle}</td>
                 <td className="tabular">{entry.full}</td>
                 <td className="tabular">{entry.partial}</td>
@@ -86,7 +90,7 @@ export const StandingsView = ({ view }: { readonly view: GameView }) => (
             <li className="activity-item" key={entry.id}>
               <span className="activity-item__pulse" aria-hidden="true" />
               <span className="activity-item__body">
-                <strong>+{entry.points}</strong> {crewTag(entry.crew)}u/{entry.username}{entry.username === view.player.username ? ' (you)' : ''}
+                <strong>{entry.points < 0 ? `−${-entry.points}` : `+${entry.points}`}</strong> {crewTag(entry.crew)}u/{entry.username}{entry.username === view.player.username ? ' (you)' : ''}
                 <span className="activity-item__detail"> · {entry.text}</span>
               </span>
             </li>
@@ -97,8 +101,8 @@ export const StandingsView = ({ view }: { readonly view: GameView }) => (
     <p className="card__hint" style={{ marginTop: 12 }}>
       Points are confirmed by the server as crews work: first crew on scene +{LIVE_POINTS.firstOnScene},
       each work unit that counts +{LIVE_POINTS.perWorkUnit}, finishing the fix +{LIVE_POINTS.fixed},
-      High or Critical fixed before it escalates +{LIVE_POINTS.beforeEscalation}. Crews sent after an
-      incident is fixed earn nothing. At the UTC rollover each incident's outcome adds its final points.
+      High or Critical fixed before it escalates +{LIVE_POINTS.beforeEscalation}. Sending crews beyond what an
+      incident still needs costs you −{LIVE_POINTS.overcommitPerUnit} per extra unit (only you, never your crew or other players). At the UTC rollover each incident's outcome adds its final points.
       Ties break on incidents fixed, then time.
     </p>
   </section>

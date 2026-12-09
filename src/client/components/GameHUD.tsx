@@ -4,6 +4,7 @@ import { DISTRICT_LABELS, RESOURCE_LABELS, RESOURCE_SHORT, SEVERITY_LABEL } from
 import { CITY, DISTRICTS } from '../../shared/city';
 import { crewOnScene } from '../../shared/engine';
 import { checkPoolSpend, maxFairAmount, type PoolSpend } from '../../shared/poolRules';
+import { LIVE_POINTS } from '../../shared/liveScore';
 import { crewById } from '../../shared/crews';
 import { formatRushTime } from '../../shared/rush';
 import { divisionById } from '../../shared/season';
@@ -291,6 +292,9 @@ export const MissionBoard = ({
             <span className="mission-card__meta">
               {mission.workUnits} work · {mission.contributors.length} people · {incident.committed}/{incident.demand} capacity
               {incident.enRouteCapacity > 0 ? ` · +${incident.enRouteCapacity} en route` : ''}
+              {incident.committed > incident.demand && (
+                <strong className="over-capacity"> · OVER CAPACITY +{incident.committed - incident.demand}</strong>
+              )}
             </span>
           </button>
         );
@@ -364,7 +368,13 @@ export const InspectorPanel = ({
           <div className="stat-row"><span>Severity</span><strong>{SEVERITY_LABEL[incident.severity]}</strong></div>
           <div className="stat-row"><span>District</span><strong>{DISTRICT_LABELS[incident.district]}</strong></div>
           <div className="stat-row"><span>Required unit</span><strong>{RESOURCE_SHORT[incident.resource]}</strong></div>
-          <div className="stat-row"><span>Capacity</span><strong>{incident.committed}/{incident.demand}</strong></div>
+          <div className="stat-row">
+            <span>Capacity</span>
+            <strong className={incident.committed > incident.demand ? 'over-capacity' : undefined}>
+              {incident.committed}/{incident.demand}
+              {incident.committed > incident.demand ? ` · over by ${incident.committed - incident.demand}` : ''}
+            </strong>
+          </div>
           <div className="stat-row"><span>Landed capacity</span><strong>{incident.landedCapacity}</strong></div>
           <div className="stat-row"><span>En-route crews</span><strong>{incident.enRouteCapacity > 0 ? `+${incident.enRouteCapacity}` : '0'}</strong></div>
           {incident.enRouteCapacity > 0 && (
@@ -569,6 +579,8 @@ export const ActionBar = ({
     }
   })();
   const poolShort = poolReason;
+  // Units this send would add beyond the incident's outstanding need (QA installs allow it; it costs points).
+  const [overArmed, setOverArmed] = useState(false);
   const arrivedUnit = mission
     ? crewOnScene(view, mission.id, mission.incidentId, Date.parse(view.serverNow))
     : false;
@@ -642,6 +654,11 @@ export const ActionBar = ({
                   reason: !supportUnit ? 'No matching unit is available right now.' : effort > available ? poolShort : 'No action points left today.',
                 };
 
+  const sendsCrew = next !== null && !next.disabled && next.action !== 'inspect' && next.action !== 'work' && next.action !== 'repair';
+  const overExcess = sendsCrew && incident?.outstanding !== undefined ? Math.max(0, effort - incident.outstanding) : 0;
+  const overPenalty = overExcess * LIVE_POINTS.overcommitPerUnit;
+  // A changed target or amount needs a fresh confirmation.
+  useEffect(() => { setOverArmed(false); }, [mission?.id, effort, overExcess]);
   return (
     <footer className="hud-actionbar" aria-label="Action bar" data-tutorial="actionbar">
       <div className="hud-actionbar__context">
@@ -660,12 +677,25 @@ export const ActionBar = ({
       <div className="hud-guidance">
         <span className="hud-guidance__label">YOUR NEXT STEP</span>
         <button
-          className="btn btn--primary btn--guided"
+          className={`btn btn--primary btn--guided${overArmed ? ' btn--danger' : ''}`}
           disabled={preview !== null || !next || next.disabled}
-          onClick={() => next && onAction(next.action)}
+          onClick={() => {
+            if (!next) return;
+            // Over capacity: the first click warns, the second sends.
+            if (overExcess > 0 && !overArmed) { setOverArmed(true); return; }
+            setOverArmed(false);
+            onAction(next.action);
+          }}
         >
-          {preview ? 'Preview only' : mission?.completed ? '✓ Incident fixed' : busy ? 'Working…' : next ? next.label : 'Select an operation'}
+          {preview ? 'Preview only' : mission?.completed ? '✓ Incident fixed' : busy ? 'Working…'
+            : next ? (overArmed ? `Send anyway (−${overPenalty} pts)` : next.label) : 'Select an operation'}
         </button>
+        {!preview && !busy && overExcess > 0 && (
+          <span className="hud-guidance__reason over-capacity">
+            Over capacity: this incident needs only {incident?.outstanding ?? 0} more unit{incident?.outstanding === 1 ? '' : 's'}.
+            Sending {effort}u costs you −{overPenalty} points (only you).{overArmed ? ' Click again to confirm.' : ''}
+          </span>
+        )}
         {!preview && mission?.completed && <span className="hud-guidance__reason">Pick another incident on the left.</span>}
         {!preview && next?.disabled && !busy && <span className="hud-guidance__reason">{next.reason}</span>}
         <div className="mission-steps hud-guidance__steps" aria-hidden="true">

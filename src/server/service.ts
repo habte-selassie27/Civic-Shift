@@ -47,7 +47,7 @@ import { settleVehicles } from '../shared/world/dispatch';
 import { CITY_GRAPH } from '../shared/world/road-graph';
 import { townEnvironmentAt } from '../shared/world/environment';
 import { isUnlimitedTestingTown } from '../shared/testing';
-import { liveFixesFor, liveScoresFor, scoreEventLabel } from '../shared/liveScore';
+import { liveFixesFor, liveHistoryFor, liveScoresFor, scoreEventLabel } from '../shared/liveScore';
 import { reserveFor, shareFor } from '../shared/poolRules';
 import { crewFlairFor, flairChanges, type FlairChange } from '../shared/crewFlair';
 import { newPlayer } from '../shared/scoring';
@@ -776,8 +776,19 @@ export const playerSummary = (
     bestStreak: record?.bestStreak ?? 0,
     completed: record?.completed ?? 0,
     achievements: record?.achievements ?? [],
-    history: record?.history ?? [],
+    // Today's accepted actions first (live), then the finalized days.
+    history: [
+      ...liveHistoryFor(snapshot.town, key, (id) => incidentTitleFor(snapshot.town, id)),
+      ...(record?.history ?? []).filter((entry) => !open || entry.cycleId !== snapshot.town.cycle.id),
+    ],
   };
+};
+
+const incidentTitleFor = (town: GameSnapshot['town'], incidentId: string): string => {
+  const scenario = getScenario(town) ?? SCENARIO_BY_ID.get(town.cycle.scenarioId);
+  return scenario?.incidents.find((i) => i.id === incidentId)?.title
+    ?? town.extraIncidents.find((i) => i.id === incidentId)?.title
+    ?? incidentId;
 };
 
 const viewWith = async (
@@ -941,7 +952,22 @@ export const buildView = (
     myRank: myRank > 0 ? myRank : null,
     report: town.lastReport,
     milestones: [...town.milestones],
-    history: [...town.history],
+    // The shift in progress is a live row on top of the finalized days.
+    history: town.cycle.status === 'open'
+      ? [
+        {
+          cycleId: town.cycle.id,
+          scenarioTitle: `${scenario.title} (live)`,
+          status: 'open' as const,
+          // Same count as the HUD's "x/10 resolved".
+          full: town.missions.filter((m) => m.completed).length,
+          partial: 0,
+          unresolved: town.missions.filter((m) => !m.completed).length,
+          resolvedAt: null,
+        },
+        ...town.history.filter((entry) => entry.cycleId !== town.cycle.id),
+      ]
+      : [...town.history],
     leaderboard,
     leaderboardLive: open,
     crews: crewsView(snapshot, identity, liveScores),

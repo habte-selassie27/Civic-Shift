@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyIncidentDamage, createMissions, createTown, resolveCycle } from './engine';
-import { LIVE_POINTS, liveFixesFor, liveScoresFor, scoreWork } from './liveScore';
+import { LIVE_POINTS, liveFixesFor, liveHistoryFor, liveScoresFor, scoreWork } from './liveScore';
 import { SCENARIO_BY_ID } from './scenarios';
 import { newPlayer } from './scoring';
 import type { GameSnapshot, IncidentDefinition, ScenarioDefinition, TownState } from './types';
@@ -78,6 +78,27 @@ describe('live scoring', () => {
     const lateDone = send(town, scenario, incident, 't2_carol', 1, 'op-c', end);
     settleVehicles(town, scenario, lateDone + 1);
     expect(liveScoresFor(town).get('t2_carol') ?? 0).toBe(0);
+  });
+
+  it('lists today\'s accepted work in the live history before the day is finalized', () => {
+    const { town, scenario } = setup();
+    const incident = scenario.incidents.find((i) => i.id === 'east-bridge')!;
+    const done = send(town, scenario, incident, 't2_alice', 3, 'op-a');
+    settleVehicles(town, scenario, done + 1);
+    const history = liveHistoryFor(town, 't2_alice', () => 'fallback');
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      cycleId: town.cycle.id,
+      incidentId: incident.id,
+      incidentTitle: incident.title,
+      points: pointsOf(town, 't2_alice'),
+    });
+    expect(history[0]!.points).toBeGreaterThan(0);
+    // Another player's work is not in Alice's history.
+    expect(liveHistoryFor(town, 't2_bob')).toEqual([]);
+    // Once the shift closes, the finalized record takes over.
+    town.cycle.status = 'resolved';
+    expect(liveHistoryFor(town, 't2_alice')).toEqual([]);
   });
 
   it('never pays the same moment twice', () => {

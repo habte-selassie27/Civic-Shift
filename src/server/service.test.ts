@@ -212,7 +212,10 @@ describe('service integration', () => {
     expect(second.ok).toBe(true);
     if (!second.ok) return;
     expect(second.value.metrics).toEqual(metricsAfterFirst);
-    expect(second.value.history).toHaveLength(1);
+    expect(second.value.history.filter((day) => day.status === 'resolved')).toHaveLength(1);
+    // The open shift is listed live on top of the finalized days.
+    expect(second.value.history[0]?.cycleId).toBe('2026-11-28');
+    expect(second.value.history[0]?.status).toBe('open');
   });
 
   it('resolves consecutive daily cycles without blocking on the previous report', async () => {
@@ -229,7 +232,7 @@ describe('service integration', () => {
     expect(second.ok).toBe(true);
     if (!second.ok) return;
     expect(second.value.report?.cycleId).toBe('2026-11-28');
-    expect(second.value.history).toHaveLength(2);
+    expect(second.value.history.filter((day) => day.status === 'resolved')).toHaveLength(2);
     expect(second.value.status).toBe('open');
   });
 

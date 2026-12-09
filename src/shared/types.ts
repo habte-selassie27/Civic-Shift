@@ -413,7 +413,7 @@ export type CrewDayResult = {
 };
 
 /** What a live score event was earned for. */
-export type ScoreEventKind = 'first-on-scene' | 'work' | 'fixed' | 'before-escalation';
+export type ScoreEventKind = 'first-on-scene' | 'work' | 'fixed' | 'before-escalation' | 'overcommit';
 
 /**
  * One server-confirmed scoring moment. The id is derived from what happened

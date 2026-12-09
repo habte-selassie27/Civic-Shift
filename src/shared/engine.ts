@@ -13,7 +13,7 @@ import {
 import { cycleIdFor, dayNumberFor, hashString, nextCycleId, selectScenario } from './daily';
 import { UNLIMITED_ACTION_POINTS, isUnlimitedTestingTown } from './testing';
 import { awardPlayer, newPlayer, pointsForOutcome } from './scoring';
-import { liveFixesFor, liveScoresFor, scoreWork } from './liveScore';
+import { liveFixesFor, liveScoresFor, scoreOvercommit, scoreWork } from './liveScore';
 import { checkPoolSpend } from './poolRules';
 import { activeCrewSizes, checkCrewJoin, crewTotals, crewWinner, type CrewId } from './crews';
 import { addSeasonPoints } from './season';
@@ -1157,6 +1157,10 @@ export const applyOperation = (
   // Live credit for direct on-scene work is measured against this.
   const progressBefore = mission.workUnits + mission.repairUnits;
   const wasCompleted = mission.completed;
+  // What the incident still needed before this action: the same figure the
+  // shared-pool rule (NEED_EXCEEDED) checks, so role bonuses are never charged.
+  const capacityBefore = deployedCapacityFor(next.town, incident.id);
+  const needBefore = outstandingNeedFor(next.town, incident, mission);
   if (input.action === 'inspect') {
     markObjective(0);
     mission.stage = 'deploy';
@@ -1275,6 +1279,12 @@ export const applyOperation = (
   if (mission.workUnits + mission.repairUnits >= incident.demand) mission.completed = true;
   if (input.action === 'work' || input.action === 'repair') {
     scoreWork(next.town, playerKey, incident, mission, progressBefore, wasCompleted, `op:${input.idempotencyKey}`, now.getTime());
+  }
+  // Sending crews beyond what the incident still needs costs the sender.
+  if (input.action === 'deploy' || input.action === 'rescue' || input.action === 'fortify' || input.action === 'restore') {
+    // Normal installs already refuse such sends; QA installs allow them, so they pay here.
+    const sentCrew = deployedCapacityFor(next.town, incident.id) > capacityBefore;
+    if (sentCrew) scoreOvercommit(next.town, playerKey, incident, input.effort - needBefore, `op:${input.idempotencyKey}`, now.getTime());
   }
   if (mission.completed) mission.status = 'resolved';
   else if (mission.workUnits >= incident.partialThreshold) mission.status = 'contained';
