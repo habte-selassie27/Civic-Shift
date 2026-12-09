@@ -5,8 +5,9 @@
  *
  * 1. Need cap: a dispatch may not send more units than the incident still
  *    needs once landed work and crews already on the way are counted.
- * 2. Fair share: each player may spend at most a third of each resource per
- *    day (never less than 3), leaving the rest for other responders.
+ * 2. Fair share, adaptive: the cap only bites when other people are playing.
+ *    Alone you may use the whole pool; with two active responders each may
+ *    spend half; with three or more, a third (never less than 3 units).
  * 3. Emergency reserve: the last quarter of each resource is held for High
  *    and Critical (or hardened) incidents.
  *
@@ -28,12 +29,18 @@ export const reserveFor = (start: ResourcePool): ResourcePool => ({
   generator: Math.floor(start.generator * RESERVE_FRACTION),
 });
 
-/** The most of each resource one player may spend in a day. */
-export const shareFor = (start: ResourcePool): ResourcePool => ({
-  team: Math.max(MIN_SHARE, Math.ceil(start.team * SHARE_FRACTION)),
-  kit: Math.max(MIN_SHARE, Math.ceil(start.kit * SHARE_FRACTION)),
-  generator: Math.max(MIN_SHARE, Math.ceil(start.generator * SHARE_FRACTION)),
-});
+/** Fewest responders the share is split between: three or more get a third each. */
+export const FULL_SPLIT = Math.round(1 / SHARE_FRACTION);
+
+/**
+ * The most of each resource one player may spend in a day, given how many
+ * people (including them) are responding today. Defaults to a busy day.
+ */
+export const shareFor = (start: ResourcePool, responders: number = FULL_SPLIT): ResourcePool => {
+  const fraction = 1 / Math.min(FULL_SPLIT, Math.max(1, Math.floor(responders)));
+  const cap = (total: number) => Math.min(total, Math.max(MIN_SHARE, Math.ceil(total * fraction)));
+  return { team: cap(start.team), kit: cap(start.kit), generator: cap(start.generator) };
+};
 
 export type PoolSpend = {
   readonly resource: ResourceType;
@@ -48,6 +55,8 @@ export type PoolSpend = {
   readonly outstanding: number | null;
   /** High/Critical or hardened incidents may use the reserve. */
   readonly priority: boolean;
+  /** People responding today, this player included (defaults to a busy day). */
+  readonly responders?: number | undefined;
 };
 
 /** First rule the spend breaks, or null when it is fair. */
@@ -57,7 +66,7 @@ export const checkPoolSpend = (spend: PoolSpend): PoolError | null => {
     if (spend.amount > spend.outstanding) return 'NEED_EXCEEDED';
   }
   if (spend.available < spend.amount) return 'INSUFFICIENT_RESOURCES';
-  if (spend.spentByPlayer + spend.amount > shareFor(spend.start)[spend.resource]) return 'POOL_SHARE_USED';
+  if (spend.spentByPlayer + spend.amount > shareFor(spend.start, spend.responders)[spend.resource]) return 'POOL_SHARE_USED';
   if (!spend.priority && spend.available - spend.amount < reserveFor(spend.start)[spend.resource]) {
     return 'RESERVE_PROTECTED';
   }

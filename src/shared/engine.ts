@@ -100,7 +100,7 @@ export const ERROR_MESSAGES: Record<EngineError, string> = {
   UNIT_INCOMPATIBLE: 'That unit is not compatible with this incident. Choose a matching unit type.',
   NO_ROUTE: 'No valid road route exists — a road or bridge is blocked. Clear the closure or choose another target.',
   NEED_EXCEEDED: 'That is more units than this incident still needs. Send fewer, so nothing is wasted.',
-  POOL_SHARE_USED: 'You have used your fair share of that resource today. The rest is for other responders. Try the Daily Rush to fix the whole city solo.',
+  POOL_SHARE_USED: 'You have used your fair share of that resource today: other responders are playing, so the pool is shared. Try the Daily Rush to fix the whole city solo.',
   RESERVE_PROTECTED: 'The last of that resource is held in reserve for High and Critical incidents.',
   CREW_FULL: 'That crew is full for now. Join a smaller crew to keep the competition fair.',
   CREW_LOCKED: 'You can change crew once a day, and only before you score. Your points today stay with your crew.',
@@ -159,6 +159,15 @@ export const poolSpentBy = (town: TownState, playerKey: string): ResourcePool =>
   return spent;
 };
 
+/** People drawing on the shared pool today, counting this player even before their first send. */
+export const poolRespondersFor = (town: TownState, playerKey: string): number => {
+  const keys = new Set([playerKey]);
+  for (const contribution of town.contributions) {
+    if ((contribution.poolSpend ?? unitsOf(contribution)) > 0) keys.add(contribution.playerKey);
+  }
+  return keys.size;
+};
+
 /** Units an incident still needs after landed work and crews already on the way. */
 export const outstandingNeedFor = (
   town: { readonly vehicles?: readonly Vehicle[] | undefined },
@@ -195,6 +204,7 @@ const guardPool = (
     spentByPlayer: town.rush ? 0 : poolSpentBy(town, playerKey)[resource],
     outstanding: target?.dispatch ? outstandingNeedFor(town, target.incident, target.mission) : null,
     priority: target ? isPriorityIncident(target.incident, target.mission) : false,
+    responders: poolRespondersFor(town, playerKey),
   });
 };
 

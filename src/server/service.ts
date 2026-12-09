@@ -29,6 +29,7 @@ import {
   POOL_VERSION,
   poolStartFor,
   poolSpentBy,
+  poolRespondersFor,
   outstandingNeedFor,
   isPriorityIncident,
   missionCapacityFor,
@@ -1002,7 +1003,8 @@ export const buildView = (
     pool: {
       start: poolStartFor(town),
       reserve: reserveFor(poolStartFor(town)),
-      share: shareFor(poolStartFor(town)),
+      share: shareFor(poolStartFor(town), identity ? poolRespondersFor(town, identity.playerKey) : undefined),
+      responders: identity ? poolRespondersFor(town, identity.playerKey) : undefined,
       spentByMe: identity ? poolSpentBy(town, identity.playerKey) : { team: 0, kit: 0, generator: 0 },
     },
     environment: townEnvironmentAt(town, now.getTime()),

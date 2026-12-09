@@ -159,7 +159,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     items: [
       { label: 'Rescue · Fortify · Restore', text: 'Your approach. A match earns +1: Rescue for fire, flood, medical and shelter; Fortify for power, water, roads and weather; Restore for supply and comms.' },
       { label: '1u 2u 3u', text: 'How many units to send. Sending more than the incident still needs costs you points.' },
-      { label: 'Your Team today', text: 'Your fair share of the shared pool, and the reserve kept for High and Critical incidents.' },
+      { label: 'Your Team today', text: 'Your share of the shared crews. Alone you can use them all; when others play it is split fairly. A reserve is kept for High and Critical incidents.' },
       { label: 'Cancel assignment', text: 'Recall the crew you selected on the map.' },
       { label: 'Role tool', text: 'Your role’s once-a-day boost, for example Triage Surge for a Medic.' },
     ],

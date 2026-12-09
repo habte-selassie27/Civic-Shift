@@ -553,6 +553,7 @@ export const ActionBar = ({
     spentByPlayer: view.pool.spentByMe[incident.resource],
     outstanding: incident.outstanding ?? null,
     priority: incident.priority ?? false,
+    responders: view.pool.responders,
   } : null;
   const fairMax = (() => {
     if (!incident) return 0;
@@ -571,7 +572,11 @@ export const ActionBar = ({
     switch (error) {
       case 'INCIDENT_FULLY_COMMITTED': return 'Crews on the way already cover this incident. Pick another one.';
       case 'NEED_EXCEEDED': return `This incident only needs ${incident.outstanding ?? 0} more unit${incident.outstanding === 1 ? '' : 's'}: sending more would be wasted.${pick}`;
-      case 'POOL_SHARE_USED': return `You have used ${view.pool!.spentByMe[incident.resource]} of your ${units(view.pool!.share[incident.resource])} for today. The rest is for other responders. Want to fix the whole city yourself? Try today's Daily Rush.${pick}`;
+      case 'POOL_SHARE_USED': {
+        const others = Math.max(0, (view.pool!.responders ?? 3) - 1);
+        const who = others === 1 ? '1 other responder is' : `${others} other responders are`;
+        return `You have used ${view.pool!.spentByMe[incident.resource]} of your ${units(view.pool!.share[incident.resource])} for today: ${who} playing, so the pool is shared. Want to fix the whole city yourself? Try today's Daily Rush.${pick}`;
+      }
       case 'RESERVE_PROTECTED': return `The last ${units(view.pool!.reserve[incident.resource])} are held for High and Critical incidents.${pick}`;
       default: return view.resources[incident.resource] > 0
         ? `Only ${units(view.resources[incident.resource])} left in the shared pool.${pick}`

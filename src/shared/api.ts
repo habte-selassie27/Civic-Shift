@@ -173,6 +173,8 @@ export type GameView = {
     readonly share: ResourcePool;
     /** What you have spent today. */
     readonly spentByMe: ResourcePool;
+    /** People responding today, you included: the share grows when fewer play. */
+    readonly responders?: number | undefined;
   };
   /** Derived, deterministic living-world state (river, weather, time of day). */
   readonly environment: EnvironmentView;
