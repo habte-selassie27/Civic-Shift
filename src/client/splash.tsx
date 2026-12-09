@@ -46,7 +46,7 @@ export const Splash = () => {
               onSelect={() => undefined}
               weather={view.scenario.weather}
               environment={view.environment}
-              hour={new Date(view.serverNow).getUTCHours()}
+              hour={new Date(view.serverNow).getHours()}
               cycleId={view.cycleId}
               compact
               interactive={false}

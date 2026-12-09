@@ -57,9 +57,9 @@ type RiverGeometry = {
 };
 
 const buildRiver = (night: boolean): RiverGeometry => {
-  const shallow = new THREE.Color(night ? '#1d4b5e' : '#3f93a8');
-  const deep = new THREE.Color(night ? '#0d2a3a' : '#1c587a');
-  const middle = new THREE.Color(night ? '#143b4f' : '#2a7192');
+  const shallow = new THREE.Color(night ? '#2f7590' : '#3f93a8');
+  const deep = new THREE.Color(night ? '#1a4d68' : '#1c587a');
+  const middle = new THREE.Color(night ? '#23617c' : '#2a7192');
   const water = strip(RIVER_PROFILE, [
     { x: (s) => s.west, color: shallow },
     { x: (s) => s.west + (s.east - s.west) * 0.3, color: middle },
@@ -156,7 +156,7 @@ const FlowStreaks = ({ night }: { readonly night: boolean }) => {
     return plane;
   }, []);
   const material = useMemo(
-    () => new THREE.MeshBasicMaterial({ color: night ? '#5d8ea3' : '#cfeaf2', transparent: true, opacity: night ? 0.14 : 0.2, depthWrite: false }),
+    () => new THREE.MeshBasicMaterial({ color: night ? '#9fd3e6' : '#cfeaf2', transparent: true, opacity: night ? 0.24 : 0.2, depthWrite: false }),
     [night],
   );
   const dummy = useMemo(() => new THREE.Object3D(), []);

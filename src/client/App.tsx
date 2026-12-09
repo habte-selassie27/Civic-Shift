@@ -19,6 +19,8 @@ import { INCIDENT_VISUAL_SPECS, visualForIncident, visualSpecByNumber } from '..
 import { demoResponseFor, responseSceneFor, type ResponseScene } from '../shared/world/response';
 import { ReportView } from './components/ReportView';
 import { CrewsPanel, HelpView, HistoryView, SeasonPanel, StandingsView } from './components/InfoViews';
+import { timeOfDayAt } from '../shared/world/environment';
+import { LIGHTING_LABELS, nextLighting, readLighting, saveLighting, type Lighting } from './lighting';
 import { FirstRunTutorial, shouldShowTutorial } from './components/Tutorial';
 import { markShiftCardSeen, shiftCardSeen, ShiftComplete } from './components/ShiftComplete';
 import { shiftDone } from '../shared/shareText';
@@ -31,6 +33,14 @@ type Panel = 'report' | 'history' | 'standings' | 'crews' | 'season' | 'help' | 
 export const App = () => {
   const { view, loading, busy, notice, load, operate, vote, qaPin, joinCrew, setCrewFlair, setNotice, startRush, leaveRush } = useGame();
   const audio = useAudio();
+  const [lighting, setLightingState] = useState<Lighting>(readLighting);
+  const setLighting = (value: Lighting) => {
+    setLightingState(value);
+    saveLighting(value);
+  };
+  // Night sounds match what the player sees: their clock, or their override.
+  const nightAmbient = lighting === 'night'
+    || (lighting === 'auto' && view !== null && timeOfDayAt(new Date(view.serverNow).getHours()) === 'night');
   const [previewIncident, setPreviewIncident] = useState<number | null>(null);
   // QA only: the last previewed incident remains on the live map after exit.
   const [qaPinnedNumber, setQaPinnedNumber] = useState<number | null>(null);
@@ -53,11 +63,11 @@ export const App = () => {
     if (!view) return;
     audio.setAmbient({
       weather: view.environment.weather,
-      night: view.environment.timeOfDay === 'night',
+      night: nightAmbient,
       waterLevel: view.environment.waterLevel,
       activity: incidentPressure,
     });
-  }, [view?.environment.weather, view?.environment.timeOfDay, view?.environment.waterLevel, incidentPressure, audio.setAmbient]);
+  }, [view?.environment.weather, nightAmbient, view?.environment.waterLevel, incidentPressure, audio.setAmbient]);
 
   // Incident audio lifecycle: activation, escalation, dispatch, arrival, work,
   // containment, resolution and failure are all driven by authoritative state.
@@ -302,7 +312,9 @@ export const App = () => {
   };
 
   const mission = view.missions.find((item) => item.id === missionId) ?? null;
-  const hour = new Date(view.serverNow).getUTCHours();
+  // Lighting is purely visual: follow the player's own clock (or their
+  // override), never the UTC simulation day.
+  const hour = new Date(view.serverNow).getHours();
 
   // QA only: leaving a preview persists the incident as a real town target, so
   // it can still be inspected, dispatched to and repaired afterwards.
@@ -374,7 +386,7 @@ export const App = () => {
   const displayEnvironment = demo?.environment ?? view.environment;
   const displayRoadStates = demo?.roadStates ?? view.roadStates;
   const displayWeather = demo?.weather ?? view.scenario.weather;
-  const displayHour = demo?.hour ?? hour;
+  const displayHour = lighting === 'day' ? 13 : lighting === 'night' ? 22 : demo?.hour ?? hour;
   const displayCycleId = demo?.cycleId ?? view.cycleId;
   // Previews never move the camera. Selecting an incident simply reveals it in
   // the map exactly where the player left the normal view.
@@ -688,6 +700,13 @@ export const App = () => {
                     {qaMode && <button className="btn btn--small" onClick={() => setShowPerf((value) => !value)}>Perf</button>}
                     <button className="btn btn--small" onClick={() => setWideMap((value) => !value)}>
                       {wideMap ? 'Show panels' : 'Wide map'}
+                    </button>
+                    <button
+                      className="btn btn--small"
+                      title="City lighting: follow your clock, or always day / night"
+                      onClick={() => setLighting(nextLighting(lighting))}
+                    >
+                      Lighting: {LIGHTING_LABELS[lighting]}
                     </button>
                     <button className="btn btn--small" onClick={() => setCameraLocked((value) => !value)}>
                       {cameraLocked ? 'Unlock camera' : 'Lock camera'}

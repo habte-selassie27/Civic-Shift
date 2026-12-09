@@ -122,6 +122,7 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
       { label: 'Preview incident', text: 'Look at how any incident appears, without playing it.' },
       { label: 'Reset view · Fit city · Fill width', text: 'The same as the map buttons.' },
       { label: 'Focus incident · Focus unit', text: 'Fly the camera to the selected incident or crew.' },
+      { label: 'Lighting: Auto', text: 'The city follows your own clock. Tap to keep it always Day or always Night.' },
       { label: 'Wide map · Lock camera', text: 'Widen the map, or stop accidental dragging.' },
     ],
   },

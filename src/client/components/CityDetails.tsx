@@ -271,8 +271,8 @@ export const RiverDetails = ({
   readonly night: boolean;
   readonly quality: QualityTier;
 }) => {
-  const shallow = contaminated ? '#5f978c' : night ? '#1d4b5e' : '#4b98ad';
-  const deep = contaminated ? '#3b6b62' : night ? '#0d2a3a' : '#22607f';
+  const shallow = contaminated ? '#5f978c' : night ? '#2f7590' : '#4b98ad';
+  const deep = contaminated ? '#3b6b62' : night ? '#1a4d68' : '#22607f';
   const sand = night ? '#4d4636' : '#b3a67c';
   const stone = night ? '#5a5650' : '#8d8676';
   const shape = useMemo(() => ({

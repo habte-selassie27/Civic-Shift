@@ -1,3 +1,4 @@
+import { timeOfDayAt } from '../../shared/world/environment';
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Line, OrbitControls } from '@react-three/drei';
@@ -1676,7 +1677,7 @@ const CityWorld = ({
   readonly now: number;
   readonly cameraControlsRef: MutableRefObject<CameraControls | null>;
 }) => {
-  const night = hour < 7 || hour >= 19;
+  const night = timeOfDayAt(hour) === 'night';
   const wet = weather === 'rain' || weather === 'storm';
   const settings = QUALITY_SETTINGS[qualityTier];
   const { size } = useThree();

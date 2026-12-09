@@ -38,6 +38,7 @@ import {
 } from '../../shared/world/pedestrians';
 import {
   environmentAt,
+  timeOfDayAt,
   type EnvironmentView,
 } from '../../shared/world/environment';
 import {
@@ -546,7 +547,10 @@ export const IsoMap = (props: IsoMapProps) => {
     });
   }, [weather]);
   const env = environment ?? fallbackEnv;
-  const night = env.timeOfDay === 'night' || (hour < 7 || hour >= 19);
+  // Lighting follows the player's own clock (the hour prop), not the UTC
+  // simulation day, so a morning player never sees a night city.
+  const timeOfDay = timeOfDayAt(hour);
+  const night = timeOfDay === 'night';
   const wet = env.weather === 'rain' || env.weather === 'storm';
   const contaminated = incidents.some(
     (incident) => incident.category === 'water' && incident.committed < incident.demand,
@@ -786,7 +790,7 @@ export const IsoMap = (props: IsoMapProps) => {
   const rising = env.waterStage === 'high' || env.waterStage === 'flooding' || env.waterStage === 'critical';
   const windDirection = env.windDirection;
   // Sun direction and shadow length vary across morning/day/sunset/night.
-  const sunLow = env.timeOfDay === 'morning' || env.timeOfDay === 'evening';
+  const sunLow = timeOfDay === 'morning' || timeOfDay === 'evening';
   const sunSign = hour < 12 ? -1 : 1;
   const shadowDx = sunSign * (sunLow ? 5 : 2);
   const shadowDy = sunSign * (sunLow ? 2 : 0.6);
@@ -1089,8 +1093,8 @@ export const IsoMap = (props: IsoMapProps) => {
       >
         <defs>
           <linearGradient id="civic-sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={night ? '#070d17' : env.timeOfDay === 'evening' ? '#4a3346' : '#1d3c50'} />
-            <stop offset="100%" stopColor={night ? '#142433' : env.timeOfDay === 'morning' ? '#4a4a52' : '#24465a'} />
+            <stop offset="0%" stopColor={night ? '#070d17' : timeOfDay === 'evening' ? '#4a3346' : '#1d3c50'} />
+            <stop offset="100%" stopColor={night ? '#142433' : timeOfDay === 'morning' ? '#4a4a52' : '#24465a'} />
           </linearGradient>
           <radialGradient id="civic-haze" cx="50%" cy="18%" r="72%">
             <stop offset="0%" stopColor="#dbe6ec" stopOpacity="0.14" />
@@ -1298,7 +1302,7 @@ export const IsoMap = (props: IsoMapProps) => {
               style={{ pointerEvents: 'none' }}
             />
           )}
-          {env.timeOfDay === 'evening' && (
+          {timeOfDay === 'evening' && (
             <rect
               x={cityBounds.minX - 40} y={cityBounds.minY - 40}
               width={cityBounds.maxX - cityBounds.minX + 80}
