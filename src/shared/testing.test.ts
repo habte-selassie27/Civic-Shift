@@ -1,3 +1,4 @@
+import { DAILY_ACTION_POINTS } from './types';
 import { describe, expect, it } from 'vitest';
 import { SCENARIO_BY_ID } from './scenarios';
 import { applyDispatch, availableActionPoints, applyOperation, applyVote, createTown } from './engine';
@@ -23,7 +24,7 @@ describe('QA unlimited-action mode', () => {
     const player = newPlayer('p', 'p');
     expect(availableActionPoints(player, snapshot.town.cycle.id, snapshot.town)).toBe(99);
     const normal = scenarioFor('sub:realcity');
-    expect(availableActionPoints(player, normal.snapshot.town.cycle.id, normal.snapshot.town)).toBe(3);
+    expect(availableActionPoints(player, normal.snapshot.town.cycle.id, normal.snapshot.town)).toBe(DAILY_ACTION_POINTS);
   });
 
   it('allows repeated dispatches and votes in a QA installation', () => {

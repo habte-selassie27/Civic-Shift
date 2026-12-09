@@ -109,7 +109,7 @@ export const HelpView = ({ onReplayTutorial }: { readonly onReplayTutorial: () =
     <div className="card__head"><h2>How to play</h2><span className="card__hint">About 2 minutes a day</span></div>
     <ol className="chain-list">
       <li>Read today’s crisis. The map shows every active incident with severity and committed units.</li>
-      <li>Pick an incident and follow its one action per stage: inspect, deploy a matching unit, then reinforce if it still falls short. Each responder has three action points a day and the pool is shared.</li>
+      <li>Pick an incident and follow its one action per stage: inspect, deploy a matching unit, then reinforce if it still falls short. Each responder has 40 action points a day, enough to fix all ten incidents, and the unit pool is shared.</li>
       <li>Cast one community directive vote. The winner adds +2 units to matching incidents at resolution.</li>
       <li>Watch the report: outcomes, cause-and-effect chains, city changes and tomorrow’s challenge.</li>
     </ol>

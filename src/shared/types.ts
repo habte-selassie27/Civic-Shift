@@ -530,7 +530,8 @@ export type OperationInput = {
   readonly idempotencyKey: string;
 };
 
-export const DAILY_ACTION_POINTS = 3;
+/** Four stages per incident across ten incidents: one player can fix the whole city in a shift. */
+export const DAILY_ACTION_POINTS = 40;
 
 export type PlayerRole =
   | 'Responder'
@@ -627,6 +628,8 @@ export type PlayerRecord = {
   completed: number;
   lastCompletedCycle: string | null;
   actionPoints: number;
+  /** The daily budget this player's current actionPoints were granted under (missing = the old budget of 3). */
+  apGranted?: number;
   lastActionCycle: string | null;
   roleToolCycle: string | null;
   flairAwarded: boolean;

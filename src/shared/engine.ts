@@ -26,6 +26,7 @@ import { createFleet } from './world/vehicles';
 import { applyDispatchVehicle, cancelDispatchVehicle, settleVehicles } from './world/dispatch';
 import { CITY_GRAPH } from './world/road-graph';
 import {
+  DAILY_ACTION_POINTS,
   doctrineMatches,
   missionUnitType,
   supportUnitType,
@@ -99,7 +100,7 @@ export const ERROR_MESSAGES: Record<EngineError, string> = {
   UNIT_INCOMPATIBLE: 'That unit is not compatible with this incident. Choose a matching unit type.',
   NO_ROUTE: 'No valid road route exists — a road or bridge is blocked. Clear the closure or choose another target.',
   NEED_EXCEEDED: 'That is more units than this incident still needs. Send fewer, so nothing is wasted.',
-  POOL_SHARE_USED: 'You have used your fair share of that resource today. The rest is for other responders.',
+  POOL_SHARE_USED: 'You have used your fair share of that resource today. The rest is for other responders. Try the Daily Rush to fix the whole city solo.',
   RESERVE_PROTECTED: 'The last of that resource is held in reserve for High and Critical incidents.',
   CREW_FULL: 'That crew is full for now. Join a smaller crew to keep the competition fair.',
   CREW_LOCKED: 'You can change crew once a day, and only before you score. Your points today stay with your crew.',
@@ -713,9 +714,9 @@ export const availableActionPoints = (
 ): number => {
   // QA installs and Daily Rush towns (a solo, timed race) have no AP budget.
   if (town && (isUnlimitedTestingTown(town) || town.rush)) return UNLIMITED_ACTION_POINTS;
-  return player.lastActionCycle === cycleId
-    ? player.actionPoints
-    : roleActionPoints(player.role, cycleId, player.lastActionCycle);
+  if (player.lastActionCycle !== cycleId) return roleActionPoints(player.role, cycleId, player.lastActionCycle);
+  // Top up players who started today under a smaller daily budget.
+  return player.actionPoints + Math.max(0, DAILY_ACTION_POINTS - (player.apGranted ?? 3));
 };
 
 /**
@@ -999,6 +1000,7 @@ export const applyOperation = (
   const player = existing ?? newPlayer(playerKey, identity.username);
   const points = availableActionPoints(player, next.town.cycle.id, next.town);
   player.actionPoints = unlimited ? UNLIMITED_ACTION_POINTS : points - 1;
+  player.apGranted = DAILY_ACTION_POINTS;
   player.lastActionCycle = next.town.cycle.id;
   player.xp += input.action === 'work' || input.action === 'repair' ? 12 : 6;
   player.role = roleForXp(player.xp);
@@ -1693,7 +1695,8 @@ export const advanceCycle = (
       player.dailyResponseMs = 0;
       player.cycleIdForShift = null;
       player.shiftStartedAt = null;
-      player.actionPoints = 3;
+      player.actionPoints = DAILY_ACTION_POINTS;
+      player.apGranted = DAILY_ACTION_POINTS;
       player.lastActionCycle = null;
       player.roleToolCycle = null;
     }

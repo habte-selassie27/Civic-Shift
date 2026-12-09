@@ -1,3 +1,4 @@
+import { DAILY_ACTION_POINTS } from './types';
 import { describe, expect, it } from 'vitest';
 import {
   applyOperation,
@@ -116,7 +117,7 @@ describe('mission operations', () => {
     if (!inspect.ok) return;
     snapshot = inspect.value;
     expect(snapshot.town.missions[0]!.stage).toBe('deploy');
-    expect(snapshot.players['t2_ops']?.actionPoints).toBe(3);
+    expect(snapshot.players['t2_ops']?.actionPoints).toBe(DAILY_ACTION_POINTS);
 
     const deploy = operation(snapshot, 'deploy', 'deploy-1');
     expect(deploy.ok).toBe(true);
@@ -126,7 +127,7 @@ describe('mission operations', () => {
     expect(snapshot.town.units).toHaveLength(1);
     expect(snapshot.town.units[0]!.status).toBe('en-route');
     expect(snapshot.town.resources.team).toBe(3);
-    expect(snapshot.players['t2_ops']?.actionPoints).toBe(2);
+    expect(snapshot.players['t2_ops']?.actionPoints).toBe(DAILY_ACTION_POINTS - 1);
 
     const earlyWork = operation(snapshot, 'work', 'work-early');
     expect(earlyWork).toEqual({ ok: false, error: 'INVALID_ACTION' });
@@ -146,11 +147,11 @@ describe('mission operations', () => {
     expect(snapshot.town.missions[0]!.condition).toBe('restored');
     expect(snapshot.town.missions[0]!.completed).toBe(true);
     expect(snapshot.town.resources.kit).toBe(1);
-    expect(snapshot.players['t2_ops']?.actionPoints).toBe(0);
+    expect(snapshot.players['t2_ops']?.actionPoints).toBe(DAILY_ACTION_POINTS - 3);
     expect(snapshot.players['t2_ops']?.xp).toBeGreaterThanOrEqual(36);
   });
 
-  it('enforces the three-action daily budget and idempotency', () => {
+  it('enforces the daily action budget and idempotency', () => {
     let snapshot = snapshotFor();
     const times = [NOW, LATER, new Date(LATER.getTime() + 30_000)];
     for (const [index, action] of ['inspect', 'deploy', 'work'].entries()) {
@@ -163,6 +164,8 @@ describe('mission operations', () => {
       expect(result.ok).toBe(true);
       if (result.ok) snapshot = result.value;
     }
+    // Spend the rest of the day's budget; the next action is refused.
+    snapshot.players['t2_ops']!.actionPoints = 0;
     const fourth = operation(snapshot, 'work', 'step-4', LATER);
     expect(fourth).toEqual({ ok: false, error: 'ACTION_LIMIT_REACHED' });
     const replay = operation(snapshotFor(), 'inspect', 'step-0');
@@ -192,7 +195,7 @@ describe('mission operations', () => {
     expect(base).toBeUndefined();
     const inspect = operation(snapshot, 'inspect', 'role-inspect');
     if (!inspect.ok) throw new Error(inspect.error);
-    expect(inspect.value.players['t2_ops']?.actionPoints).toBe(3);
+    expect(inspect.value.players['t2_ops']?.actionPoints).toBe(DAILY_ACTION_POINTS + 1 - 1);
     snapshot = inspect.value;
     const deploy = operation(snapshot, 'deploy', 'role-deploy');
     if (!deploy.ok) throw new Error(deploy.error);

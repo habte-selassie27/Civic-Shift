@@ -54,7 +54,7 @@ import { newPlayer } from '../shared/scoring';
 import { rankRush, rushInfoFor, rushResultFor, rushScopeFor, RUSH_TTL_SECONDS } from '../shared/rush';
 import { divisionById, seasonEndsAt, seasonIdFor, seasonStateFor, type DivisionId } from '../shared/season';
 import { activeCrewSizes, CREWS, checkCrewJoin, crewTotals, openCrews, suggestedCrew, type CrewId } from '../shared/crews';
-import { PRESENCE_TIMEOUT_MS } from '../shared/types';
+import { DAILY_ACTION_POINTS, PRESENCE_TIMEOUT_MS } from '../shared/types';
 import type {
   DispatchInput,
   IncidentDefinition,
@@ -769,7 +769,7 @@ export const playerSummary = (
     role: record?.role ?? 'Responder',
     actionPoints: record
       ? availableActionPoints(record, snapshot.town.cycle.id, snapshot.town)
-      : 3,
+      : DAILY_ACTION_POINTS,
     roleToolCycle: record?.roleToolCycle ?? null,
     flairAwarded: record?.flairAwarded ?? false,
     streak: record?.streak ?? 0,
