@@ -44,9 +44,9 @@ export const SEVERITY_LABEL: Record<Severity, string> = {
 export const DISTRICT_LABELS: Record<DistrictId, string> = {
   residential: 'Residential',
   industrial: 'Industrial',
-  commercial: 'Commercial',
+  commercial: 'West Market',
   medical: 'Medical',
-  transit: 'Transit',
+  transit: 'Rail Yards',
   civic: 'Civic',
   downtown: 'Downtown',
   riverside: 'Riverside',
