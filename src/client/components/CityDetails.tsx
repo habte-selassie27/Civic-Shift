@@ -9,40 +9,18 @@
 
 import { useMemo, type CSSProperties } from 'react';
 import { TILE_HEIGHT, TILE_WIDTH } from '../../shared/constants';
-import { BUILDING_PROFILE, CITY, type CityBuilding, type CityTile } from '../../shared/city';
+import { BUILDING_PROFILE, CITY, RIVER_X, tileAt, type CityBuilding, type CityTile } from '../../shared/city';
+import { buildingForm } from '../../shared/world/buildingForm';
+import { RIVERBANK_LOTS, RIVER_PROFILE, ROAD_COLORS, ROAD_LAYOUTS, SIDES, STREET_METRICS, sideDelta, type RiverSample, type Side } from '../../shared/world/streetscape';
 import { tileToScreen } from '../../shared/iso';
-import { CITY_GRAPH, roadKeyFor } from '../../shared/world/road-graph';
+import { CITY_GRAPH } from '../../shared/world/road-graph';
 import { hashString } from '../../shared/daily';
 import type { QualityTier } from '../../shared/performance';
 
 const HW = TILE_WIDTH / 2 - 4;
 const HH = TILE_HEIGHT / 2 - 2;
 
-const DIRECTIONS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
-const ROAD_KEYS = new Set(CITY.roads.map((road) => roadKeyFor(road.x, road.y)));
-const WATER_TILES = CITY.tiles.filter((tile) => tile.terrain === 'water');
 const PARK_TILES = CITY.tiles.filter((tile) => tile.terrain === 'park');
-
-/** Narrow pavement strip along the edge shared with a neighbouring tile. */
-const edgeStrip = (x: number, y: number, dx: number, dy: number): string => {
-  const p = tileToScreen(x, y);
-  const corners: Record<string, [number, number, number, number]> = {
-    '1,0': [p.x + HW, p.y, p.x, p.y + HH],
-    '-1,0': [p.x, p.y - HH, p.x - HW, p.y],
-    '0,1': [p.x - HW, p.y, p.x, p.y + HH],
-    '0,-1': [p.x, p.y - HH, p.x + HW, p.y],
-  };
-  const edge = corners[`${dx},${dy}`];
-  if (!edge) return '';
-  const [ax, ay, bx, by] = edge;
-  const inset = (vx: number, vy: number): [number, number] => [
-    p.x + (vx - p.x) * 0.82,
-    p.y + (vy - p.y) * 0.82,
-  ];
-  const [ix, iy] = inset(ax, ay);
-  const [jx, jy] = inset(bx, by);
-  return `${ax},${ay} ${bx},${by} ${jx},${jy} ${ix},${iy}`;
-};
 
 /** Screen-space unit perpendicular to a grid direction. */
 const perpendicular = (dx: number, dy: number): [number, number] => {
@@ -52,10 +30,46 @@ const perpendicular = (dx: number, dy: number): [number, number] => {
   return [(-vy / len) * 3.2, (vx / len) * 3.2];
 };
 
-const pointTowards = (x: number, y: number, dx: number, dy: number, distance: number) =>
-  tileToScreen(x + dx * distance, y + dy * distance);
+
+/** A grid-space rectangle projected to an isometric polygon. */
+const gridQuad = (x0: number, y0: number, x1: number, y1: number): string =>
+  [tileToScreen(x0, y0), tileToScreen(x1, y0), tileToScreen(x1, y1), tileToScreen(x0, y1)]
+    .map((p) => `${p.x},${p.y}`)
+    .join(' ');
+
+/** Grid rectangle of the band along one side of tile (x, y), from `from` to `to` tiles inside the edge. */
+const sideBand = (x: number, y: number, side: Side, from: number, to: number): [number, number, number, number] => {
+  switch (side) {
+    case 'n': return [x - 0.5, y - 0.5 + from, x + 0.5, y - 0.5 + to];
+    case 's': return [x - 0.5, y + 0.5 - to, x + 0.5, y + 0.5 - from];
+    case 'w': return [x - 0.5 + from, y - 0.5, x - 0.5 + to, y + 0.5];
+    default: return [x + 0.5 - to, y - 0.5, x + 0.5 - from, y + 0.5];
+  }
+};
+
+/** Grid line parallel to one side of tile (x, y), `inset` tiles inside the edge. */
+const sideLine = (x: number, y: number, side: Side, inset: number): [number, number, number, number] => {
+  switch (side) {
+    case 'n': return [x - 0.5, y - 0.5 + inset, x + 0.5, y - 0.5 + inset];
+    case 's': return [x - 0.5, y + 0.5 - inset, x + 0.5, y + 0.5 - inset];
+    case 'w': return [x - 0.5 + inset, y - 0.5, x - 0.5 + inset, y + 0.5];
+    default: return [x + 0.5 - inset, y - 0.5, x + 0.5 - inset, y + 0.5];
+  }
+};
+
+/** Darken (negative) or lighten (positive) a hex colour. */
+const shadeHex = (hex: string, amount: number): string => {
+  const value = parseInt(hex.slice(1), 16);
+  const channel = (shift: number): number => {
+    const c = (value >> shift) & 0xff;
+    return Math.round(amount >= 0 ? c + (255 - c) * amount : c * (1 + amount));
+  };
+  return `#${((channel(16) << 16) | (channel(8) << 8) | channel(0)).toString(16).padStart(6, '0')}`;
+};
 
 // ---------- Roads ----------
+
+const BUS_LANE_DISTRICTS: ReadonlySet<string> = new Set(['downtown', 'transit']);
 
 export const RoadDetails = ({
   quality,
@@ -71,146 +85,123 @@ export const RoadDetails = ({
   readonly roadStates: Readonly<Record<string, { health: number; blocked: boolean }>>;
 }) => {
   const detail = !compact && quality !== 'low';
-  const signals = useMemo(() => CITY_GRAPH.nodes.filter((node) => node.edges.length >= 3), []);
   const features = useMemo(() => CITY_GRAPH.nodes.filter((node) => hashString(`bus:${node.id}`) % 23 === 0), []);
 
   return (
     <g className="road-details" style={{ pointerEvents: 'none' }}>
-      {CITY.roads.map((road) => {
-        const p = tileToScreen(road.x, road.y);
-        const neighbours = DIRECTIONS.filter(([dx, dy]) => ROAD_KEYS.has(roadKeyFor(road.x + dx, road.y + dy)));
-        const horizontal = neighbours.some(([dx]) => dx !== 0) && !neighbours.some(([, dy]) => dy !== 0);
-        const vertical = neighbours.some(([, dy]) => dy !== 0) && !neighbours.some(([dx]) => dx !== 0);
-        const seed = hashString(`street:${road.x}:${road.y}`);
-        const isBridge = road.terrain === 'bridge';
+      {[...ROAD_LAYOUTS.values()].filter((layout) => layout.road !== 'bridge').map((layout) => {
+        const { x, y } = layout;
+        const walk = STREET_METRICS.pavement[layout.road];
+        const median = STREET_METRICS.medianHalf;
+        const asphalt = night ? shadeHex(ROAD_COLORS[layout.road], -0.45) : ROAD_COLORS[layout.road];
+        const dual = SIDES.some((side) => layout.edges[side] === 'median');
+        const horizontal = layout.axis === 'h';
+        const seed = hashString(`street:${x}:${y}`);
+        const state = roadStates[`${x},${y}`];
         return (
-          <g key={`street-${road.x}-${road.y}`}>
-            {/* Continuous pavement lane on BOTH sides of every carriageway.
-                Road-to-road edges are lighter so intersections stay readable. */}
-            {!isBridge && DIRECTIONS.map(([dx, dy]) => {
-              const sharedWithRoad = ROAD_KEYS.has(roadKeyFor(road.x + dx, road.y + dy));
-              return (
-                <polygon
-                  key={`walk-${dx}-${dy}`}
-                  points={edgeStrip(road.x, road.y, dx, dy)}
-                  fill={night ? '#6b6558' : '#d6c6a8'}
-                  opacity={sharedWithRoad ? (night ? 0.55 : 0.72) : (night ? 0.78 : 0.92)}
-                  stroke={night ? '#9a8a72' : '#8a795f'}
-                  strokeWidth="0.5"
-                />
-              );
+          <g key={`street-${x}-${y}`}>
+            {/* Seamless asphalt: roads read as continuous streets, not tiles. */}
+            <polygon points={gridQuad(x - 0.5, y - 0.5, x + 0.5, y + 0.5)} fill={asphalt} />
+            {/* Pavements and kerbs only where the street meets land or water. */}
+            {SIDES.map((side) => {
+              const edge = layout.edges[side];
+              if (edge === 'kerb' || edge === 'water') {
+                const [ax, ay, bx, by] = sideBand(x, y, side, 0, walk);
+                const [kx1, ky1, kx2, ky2] = sideLine(x, y, side, walk);
+                const a = tileToScreen(kx1, ky1);
+                const b = tileToScreen(kx2, ky2);
+                const [ox1, oy1, ox2, oy2] = sideLine(x, y, side, 0.01);
+                const o1 = tileToScreen(ox1, oy1);
+                const o2 = tileToScreen(ox2, oy2);
+                return (
+                  <g key={`walk-${side}`}>
+                    <polygon points={gridQuad(ax, ay, bx, by)} fill={night ? '#6b6558' : '#d6c6a8'} />
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={night ? '#9a8a72' : '#8a795f'} strokeWidth="0.7" />
+                    {edge === 'water' && <line x1={o1.x} y1={o1.y} x2={o2.x} y2={o2.y} stroke="#b8c2c8" strokeWidth="0.9" />}
+                  </g>
+                );
+              }
+              if (edge === 'median' && (side === 's' || side === 'e')) {
+                const [ax, ay, bx, by] = sideBand(x, y, side, -median, median);
+                const centre = tileToScreen(x + (side === 'e' ? 0.5 : 0), y + (side === 's' ? 0.5 : 0));
+                return (
+                  <g key={`median-${side}`}>
+                    <polygon points={gridQuad(ax, ay, bx, by)} fill={night ? '#2c4a35' : '#5d9466'} stroke={night ? '#56504a' : '#8f8676'} strokeWidth="0.5" />
+                    {detail && seed % 2 === 0 && <circle cx={centre.x} cy={centre.y - 1.5} r="2.2" fill={night ? '#2e5638' : '#4f8f55'} />}
+                  </g>
+                );
+              }
+              return null;
             })}
-            {isBridge && (
-              <rect x={p.x - HW} y={p.y - 2} width={HW * 2} height="4" fill="#9aa8b1" opacity="0.6" />
-            )}
-            {(horizontal || vertical) && (
-              <line
-                x1={horizontal ? p.x - 11 : p.x + 5}
-                y1={horizontal ? p.y + 5.5 : p.y - 11}
-                x2={horizontal ? p.x + 11 : p.x - 5}
-                y2={horizontal ? p.y - 5.5 : p.y + 11}
-                stroke="#d8c79b"
-                strokeWidth="0.7"
-                strokeDasharray="3 3"
-                opacity="0.42"
-              />
-            )}
-            {detail && seed % 13 === 0 && !isBridge && (
-              <polygon
-                points={tilePolygonInset(road.x, road.y, 0.7)}
-                fill="#3f4b52"
-                opacity="0.35"
-              />
-            )}
-            {detail && seed % 9 === 0 && !isBridge && (
-              <ellipse cx={p.x} cy={p.y} rx="2.6" ry="1.4" fill="#59656d" stroke="#2c3940" strokeWidth="0.4" />
-            )}
-            {detail && seed % 17 === 0 && !isBridge && (
-              <g>
-                <rect x={p.x - 8} y={p.y - 1} width="6" height="2.4" fill="#c3cbd0" opacity="0.75" />
-                <rect x={p.x + 3} y={p.y - 1} width="6" height="2.4" fill="#c3cbd0" opacity="0.75" />
-              </g>
-            )}
-            {fine && !isBridge && ['downtown', 'transit'].includes(road.district) && (horizontal || vertical) && (() => {
-              const dx = horizontal ? 1 : 0;
-              const dy = horizontal ? 0 : 1;
-              const [px, py] = perpendicular(dx, dy);
-              const a = pointTowards(road.x, road.y, dx, dy, -0.42);
-              const b = pointTowards(road.x, road.y, dx, dy, 0.42);
+            {/* Lane markings follow the road's own direction. */}
+            {layout.axis !== 'junction' && (() => {
+              const from = horizontal ? tileToScreen(x - 0.5, y) : tileToScreen(x, y - 0.5);
+              const to = horizontal ? tileToScreen(x + 0.5, y) : tileToScreen(x, y + 0.5);
+              if (dual || layout.road === 'street') {
+                return <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} stroke="#eef0ee" strokeWidth="0.7" strokeDasharray="3 3" opacity="0.75" />;
+              }
+              if (layout.road === 'avenue') {
+                const [px, py] = perpendicular(horizontal ? 1 : 0, horizontal ? 0 : 1);
+                return (
+                  <g stroke="#e8c95a" strokeWidth="0.6" opacity="0.9">
+                    <line x1={from.x + px * 0.25} y1={from.y + py * 0.25} x2={to.x + px * 0.25} y2={to.y + py * 0.25} />
+                    <line x1={from.x - px * 0.25} y1={from.y - py * 0.25} x2={to.x - px * 0.25} y2={to.y - py * 0.25} />
+                  </g>
+                );
+              }
+              return null;
+            })()}
+            {/* Bus lanes hug the kerb on downtown and rail-yard avenues. */}
+            {fine && layout.road === 'avenue' && layout.axis !== 'junction' && BUS_LANE_DISTRICTS.has(tileAt(x, y)?.district ?? '') && (() => {
+              const side: Side = horizontal ? 's' : 'e';
+              if (layout.edges[side] !== 'kerb' && layout.edges[side] !== 'water') return null;
+              const [ax, ay, bx, by] = sideBand(x, y, side, walk, walk + 0.14);
+              const [lx1, ly1, lx2, ly2] = sideLine(x, y, side, walk + 0.14);
+              const a = tileToScreen(lx1, ly1);
+              const b = tileToScreen(lx2, ly2);
               return (
                 <g data-bus-lane="true">
-                  <line x1={a.x + px * 1.5} y1={a.y + py * 1.5} x2={b.x + px * 1.5} y2={b.y + py * 1.5} stroke="#e8c46a" strokeWidth="2.6" opacity="0.18" />
-                  <line x1={a.x + px * 3} y1={a.y + py * 3} x2={b.x + px * 3} y2={b.y + py * 3} stroke="#e8c46a" strokeWidth="0.6" strokeDasharray="3 3" opacity="0.4" />
+                  <polygon points={gridQuad(ax, ay, bx, by)} fill="#b8433a" opacity={night ? 0.25 : 0.35} />
+                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#eef0ee" strokeWidth="0.6" strokeDasharray="3 3" opacity="0.7" />
                 </g>
               );
             })()}
-            {detail && seed % 19 === 0 && (horizontal || vertical) && !isBridge && (() => {
-              const dx = horizontal ? 1 : 0;
-              const dy = horizontal ? 0 : 1;
-              const [px, py] = perpendicular(dx, dy);
-              const tail = pointTowards(road.x, road.y, dx, dy, -0.28);
-              const tip = pointTowards(road.x, road.y, dx, dy, 0.28);
-              const back = pointTowards(road.x, road.y, dx, dy, 0.12);
+            {/* Zebra crossings and stop lines on junction approaches. */}
+            {detail && layout.crossings.map((side) => {
+              const { dx, dy } = sideDelta(side);
+              const across = dx !== 0 ? 'y' : 'x';
+              const span = 1 - walk * 2;
+              const at = 0.5 - 0.17;
               return (
-                <g stroke="#e8d0a0" strokeWidth="1" opacity="0.7" fill="none">
-                  <line x1={tail.x} y1={tail.y} x2={tip.x} y2={tip.y} />
-                  <line x1={tip.x} y1={tip.y} x2={back.x + px} y2={back.y + py} />
-                  <line x1={tip.x} y1={tip.y} x2={back.x - px} y2={back.y - py} />
-                </g>
-              );
-            })()}
-            {detail && seed % 11 === 0 && !isBridge && (() => {
-              const dx = horizontal ? 1 : 0;
-              const dy = horizontal ? 0 : 1;
-              const [px, py] = perpendicular(dx, dy);
-              const at = pointTowards(road.x, road.y, dx, dy, 0.24);
-              return (
-                <g stroke="#4d5a61" strokeWidth="0.6" opacity="0.75">
-                  {[-2, 0, 2].map((offset) => (
-                    <line key={offset} x1={at.x + px + offset * 0.5} y1={at.y + py + offset * 0.25} x2={at.x - px + offset * 0.5} y2={at.y - py + offset * 0.25} />
-                  ))}
-                </g>
-              );
-            })()}
-            {(roadStates[`${road.x},${road.y}`]?.blocked || (roadStates[`${road.x},${road.y}`]?.health ?? 100) < 70) && (
-              <g style={{ pointerEvents: 'none' }}>
-                <polygon points={tilePolygonInset(road.x, road.y, 0.86)} fill="#d8b25e" opacity="0.25" />
-                {[-5, 0, 5].map((offset) => (
-                  <line key={offset} x1={p.x + offset - 3} y1={p.y + 4} x2={p.x + offset + 3} y2={p.y - 3} stroke="#f2a65a" strokeWidth="1.4" opacity="0.85" />
-                ))}
-              </g>
-            )}
-          </g>
-        );
-      })}
-
-      {/* Zebra crossings and stop lines at real intersections */}
-      {detail && signals.map((node) => {
-        const directions = DIRECTIONS.filter(([dx, dy]) => ROAD_KEYS.has(roadKeyFor(node.x + dx, node.y + dy)));
-        return (
-          <g key={`cross-${node.id}`}>
-            {directions.map(([dx, dy]) => {
-              const [px, py] = perpendicular(dx, dy);
-              return (
-                <g key={`cross-${dx}-${dy}`}>
-                  {[0.26, 0.34, 0.42].map((distance) => {
-                    const at = pointTowards(node.x, node.y, dx, dy, distance);
-                    return (
-                      <line
-                        key={distance}
-                        x1={at.x - px} y1={at.y - py}
-                        x2={at.x + px} y2={at.y + py}
-                        stroke="#dbe3e5" strokeWidth="1.5" opacity="0.5"
-                      />
-                    );
+                <g key={`zebra-${side}`} stroke="#eef0ee" opacity="0.85">
+                  {[-3, -2, -1, 0, 1, 2, 3].map((i) => {
+                    const t = (i / 7) * span;
+                    const cx = x + dx * at + (across === 'x' ? t : 0);
+                    const cy = y + dy * at + (across === 'y' ? t : 0);
+                    const a = tileToScreen(cx - (dx !== 0 ? 0.08 : 0), cy - (dy !== 0 ? 0.08 : 0));
+                    const b = tileToScreen(cx + (dx !== 0 ? 0.08 : 0), cy + (dy !== 0 ? 0.08 : 0));
+                    return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth="1.3" />;
                   })}
                   {(() => {
-                    const at = pointTowards(node.x, node.y, dx, dy, 0.52);
-                    return <line x1={at.x - px} y1={at.y - py} x2={at.x + px} y2={at.y + py} stroke="#e8c46a" strokeWidth="1" opacity="0.6" />;
+                    const stop = 0.5 - 0.3;
+                    const a = tileToScreen(x + dx * stop - (across === 'x' ? span / 2 : 0), y + dy * stop - (across === 'y' ? span / 2 : 0));
+                    const b = tileToScreen(x + dx * stop + (across === 'x' ? span / 2 : 0), y + dy * stop + (across === 'y' ? span / 2 : 0));
+                    return <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth="0.8" />;
                   })()}
                 </g>
               );
             })}
+            {(state?.blocked || (state?.health ?? 100) < 70) && (() => {
+              const p = tileToScreen(x, y);
+              return (
+                <g style={{ pointerEvents: 'none' }}>
+                  <polygon points={tilePolygonInset(x, y, 0.86)} fill="#d8b25e" opacity="0.25" />
+                  {[-5, 0, 5].map((offset) => (
+                    <line key={offset} x1={p.x + offset - 3} y1={p.y + 4} x2={p.x + offset + 3} y2={p.y - 3} stroke="#f2a65a" strokeWidth="1.4" opacity="0.85" />
+                  ))}
+                </g>
+              );
+            })()}
           </g>
         );
       })}
@@ -240,10 +231,37 @@ const tilePolygonInset = (x: number, y: number, scale: number): string => {
 
 // ---------- River ----------
 
+/** A closed polygon between two lines that follow the river profile. */
+const riverBand = (west: (sample: RiverSample) => number, east: (sample: RiverSample) => number): string => {
+  const left = RIVER_PROFILE.map((sample) => tileToScreen(west(sample), sample.y));
+  const right = [...RIVER_PROFILE].reverse().map((sample) => tileToScreen(east(sample), sample.y));
+  return [...left, ...right].map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+};
+
+const riverLine = (at: (sample: RiverSample) => number, keep: (sample: RiverSample) => boolean): string[] => {
+  // Split into runs so walls stop at bridges and open banks.
+  const runs: string[] = [];
+  let current: string[] = [];
+  for (const sample of RIVER_PROFILE) {
+    if (!keep(sample)) {
+      if (current.length > 1) runs.push(current.join(' '));
+      current = [];
+      continue;
+    }
+    const p = tileToScreen(at(sample), sample.y);
+    current.push(`${p.x.toFixed(1)},${p.y.toFixed(1)}`);
+  }
+  if (current.length > 1) runs.push(current.join(' '));
+  return runs;
+};
+
+const OPEN_BANK_ROWS = new Set(RIVERBANK_LOTS.map((lot) => lot.y));
+const BRIDGE_ROWS_2D = CITY.tiles.filter((tile) => tile.terrain === 'bridge').map((tile) => tile.y);
+const nearBridge = (y: number): boolean => BRIDGE_ROWS_2D.some((row) => Math.abs(y - row) < 0.55);
+
 export const RiverDetails = ({
   rising,
   contaminated,
-  floodedKeys,
   night,
   quality,
 }: {
@@ -253,47 +271,75 @@ export const RiverDetails = ({
   readonly night: boolean;
   readonly quality: QualityTier;
 }) => {
-  const flooded = useMemo(() => new Set(floodedKeys), [floodedKeys]);
+  const shallow = contaminated ? '#5f978c' : night ? '#1d4b5e' : '#4b98ad';
+  const deep = contaminated ? '#3b6b62' : night ? '#0d2a3a' : '#22607f';
+  const sand = night ? '#4d4636' : '#b3a67c';
+  const stone = night ? '#5a5650' : '#8d8676';
+  const shape = useMemo(() => ({
+    shore: riverBand((s) => s.west - 0.03, (s) => s.east + 0.08),
+    water: riverBand((s) => s.west, (s) => s.east),
+    channel: riverBand((s) => s.west + (s.east - s.west) * 0.28, (s) => s.east - (s.east - s.west) * 0.28),
+    westWall: riverLine((s) => s.west - 0.01, (s) => !nearBridge(s.y)),
+    eastWall: riverLine((s) => s.east + 0.01, (s) => !nearBridge(s.y) && !OPEN_BANK_ROWS.has(Math.round(s.y))),
+    reeds: RIVER_PROFILE.filter((s) => OPEN_BANK_ROWS.has(Math.round(s.y))).map((s) => ({ p: tileToScreen(s.east + 0.05, s.y), seed: hashString(`reed:${s.y}`) })),
+    streaks: Array.from({ length: 12 }, (_, i) => {
+      const sample = RIVER_PROFILE[Math.floor(((i + 0.5) / 12) * (RIVER_PROFILE.length - 1))]!;
+      const lane = 0.3 + ((i * 37) % 40) / 100;
+      const x = sample.west + (sample.east - sample.west) * lane;
+      return { a: tileToScreen(x, sample.y - 0.3), b: tileToScreen(x, sample.y + 0.3), i };
+    }),
+  }), []);
   return (
     <g className="river-details" style={{ pointerEvents: 'none' }}>
-      {WATER_TILES.map((tile) => {
-        const p = tileToScreen(tile.x, tile.y);
-        const seed = hashString(`bank:${tile.x}:${tile.y}`);
-        const bankColor = night ? '#5d6a68' : '#b3ac8c';
-        return (
-          <g key={`bank-${tile.x}-${tile.y}`}>
-            <polygon points={edgeStrip(tile.x, tile.y, -1, 0)} fill={bankColor} opacity="0.7" />
-            <polygon points={edgeStrip(tile.x, tile.y, 1, 0)} fill={bankColor} opacity="0.7" />
-            <polygon points={tilePolygonInset(tile.x, tile.y, 0.72)} fill={contaminated ? '#5c7459' : '#4b8ba6'} opacity={seed % 3 === 0 ? 0.24 : 0.12} />
-            <line
-              className="water-reflection"
-              x1={p.x - 7} y1={p.y - 2}
-              x2={p.x + 5} y2={p.y + 5}
-              stroke={contaminated ? '#b6c9a2' : '#c6e6ee'}
-              strokeWidth="0.8"
-              opacity={0.35}
-              style={{ animationDelay: `${(seed % 8) * 210}ms` }}
-            />
-            {seed % 4 === 0 && (
-              <g stroke={night ? '#4a6b58' : '#6f9a63'} strokeWidth="0.8" strokeLinecap="round">
-                <line x1={p.x - 12} y1={p.y + 3} x2={p.x - 12} y2={p.y - 4} />
-                <line x1={p.x - 10} y1={p.y + 4} x2={p.x - 10} y2={p.y - 2} />
-                <line x1={p.x + 11} y1={p.y + 1} x2={p.x + 11} y2={p.y - 6} />
-              </g>
-            )}
-            {seed % 7 === 0 && <ellipse cx={p.x + 3} cy={p.y + 6} rx="2.4" ry="1.2" fill="#8d9aa0" opacity="0.7" />}
-            {rising && flooded.has(roadKeyFor(tile.x + 1, tile.y)) && (
-              <rect x={p.x + 10} y={p.y - 7} width="3" height="10" fill="#7d9aa8" stroke="#2b3b45" strokeWidth="0.4" />
-            )}
-            {quality !== 'low' && seed % 5 === 0 && (
-              <path d={`M ${p.x - 3} ${p.y + 3} q 4 -3 8 0`} fill="none" stroke="#dff1f5" strokeWidth="0.7" opacity="0.35" />
-            )}
-          </g>
-        );
-      })}
+      <polygon points={shape.shore} fill={sand} />
+      <polygon points={shape.water} fill={shallow} opacity={rising ? 1 : 0.96} />
+      <polygon points={shape.channel} fill={deep} opacity="0.75" />
+      {shape.westWall.map((points, index) => <polyline key={`ww-${index}`} points={points} fill="none" stroke={stone} strokeWidth="1.6" />)}
+      {shape.eastWall.map((points, index) => <polyline key={`ew-${index}`} points={points} fill="none" stroke={stone} strokeWidth="1.6" />)}
+      {quality !== 'low' && shape.reeds.map(({ p, seed }, index) => (
+        <g key={`reed-${index}`} stroke={night ? '#4a6b58' : '#6f9a63'} strokeWidth="0.8" strokeLinecap="round">
+          <line x1={p.x - 1.5} y1={p.y + 1} x2={p.x - 2} y2={p.y - 4 - (seed % 3)} />
+          <line x1={p.x + 1} y1={p.y + 1} x2={p.x + 1.5} y2={p.y - 3 - (seed % 4)} />
+          {seed % 3 === 0 && <ellipse cx={p.x - 3} cy={p.y + 1.5} rx="1.8" ry="1" fill="#8d9aa0" stroke="none" />}
+        </g>
+      ))}
+      {/* A few slow streaks drift downstream: restrained, not one ring per tile. */}
+      <g className="water-flow">
+        {shape.streaks.map(({ a, b, i }) => (
+          <line key={`streak-${i}`} className="water-flow__streak" x1={a.x} y1={a.y} x2={b.x} y2={b.y}
+            stroke={contaminated ? '#b6c9a2' : '#cfeaf2'} strokeWidth={rising ? 1.2 : 0.8} opacity={rising ? 0.5 : 0.3}
+            style={{ animationDelay: `${(i % 6) * 420}ms` }} />
+        ))}
+      </g>
     </g>
   );
 };
+
+/** Road bridges over the river: deck, pavements, centre line and side railings. */
+export const BridgeDetails = ({ night }: { readonly night: boolean }) => (
+  <g className="bridges" style={{ pointerEvents: 'none' }}>
+    {BRIDGE_ROWS_2D.map((row) => {
+      const samples = RIVER_PROFILE.filter((sample) => Math.abs(sample.y - row) <= 0.5);
+      const west = Math.min(...samples.map((s) => s.west), RIVER_X - 0.5) - 0.08;
+      const east = Math.max(...samples.map((s) => s.east), RIVER_X + 0.5) + 0.08;
+      const half = 0.46;
+      const rail = (y: number): [{ x: number; y: number }, { x: number; y: number }] => [tileToScreen(west, y), tileToScreen(east, y)];
+      const [n1, n2] = rail(row - half);
+      const [s1, s2] = rail(row + half);
+      const [c1, c2] = rail(row);
+      return (
+        <g key={`bridge-${row}`}>
+          <polygon points={gridQuad(west, row - half, east, row + half)} fill={night ? '#5f676d' : '#8d979e'} stroke="#2b353d" strokeWidth="0.6" />
+          <polygon points={gridQuad(west, row - half, east, row - half + 0.12)} fill={night ? '#6d6659' : '#cfc3ab'} />
+          <polygon points={gridQuad(west, row + half - 0.12, east, row + half)} fill={night ? '#6d6659' : '#cfc3ab'} />
+          <line x1={c1.x} y1={c1.y} x2={c2.x} y2={c2.y} stroke="#e8c95a" strokeWidth="0.6" />
+          <line x1={n1.x} y1={n1.y - 2} x2={n2.x} y2={n2.y - 2} stroke="#c2ccd2" strokeWidth="1" />
+          <line x1={s1.x} y1={s1.y - 2} x2={s2.x} y2={s2.y - 2} stroke="#c2ccd2" strokeWidth="1" />
+        </g>
+      );
+    })}
+  </g>
+);
 
 // ---------- Vegetation ----------
 
@@ -462,7 +508,7 @@ export const BuildingExtras = ({
 }) => {
   if (BUILDING_PROFILE[building.kind].shape === 'green') return null;
   const p = tileToScreen(building.x, building.y);
-  const h = Math.max(4, BUILDING_PROFILE[building.kind].height * 11);
+  const h = Math.max(4, buildingForm(building).height * 11);
   const seed = hashString(`details:${building.id}`);
   const dark = unpowered || condition === 'damaged';
 

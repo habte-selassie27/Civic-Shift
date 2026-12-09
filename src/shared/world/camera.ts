@@ -17,6 +17,7 @@
  */
 
 import { BUILDING_PROFILE, CITY, type CityMap, type CityBuilding } from '../city';
+import { buildingForm } from './buildingForm';
 import { MAP_ORIGIN_X, MAP_ORIGIN_Y, TILE_HEIGHT, TILE_WIDTH } from '../constants';
 import { tileToScreen, type Point } from '../iso';
 
@@ -101,7 +102,7 @@ export const FEATURE_OVERHANG = 14;
 export const buildingScreenHeight = (building: CityBuilding): number => {
   const profile = BUILDING_PROFILE[building.kind];
   if (profile.shape === 'green') return 16; // tree / park canopy reaches above the tile
-  const h = Math.max(4, profile.height * 11);
+  const h = Math.max(4, buildingForm(building).height * 11);
   // top face sits at -h; roofs/gables/antennae/tanks/domes add a little more.
   return h + BUILDING_OVERHANG;
 };

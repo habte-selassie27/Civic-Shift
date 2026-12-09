@@ -1212,7 +1212,41 @@ const ResponseVisuals2D = ({ scenes }: { readonly scenes: readonly ResponseScene
   </g>
 );
 
-export const IncidentVisuals2D = (props: Props) => (
+const SEVERITY_ORDER: Record<string, number> = { critical: 3, high: 2, moderate: 1, low: 0 };
+const LABEL_LIFT = 46;
+const LABEL_H = 15;
+
+/**
+ * Where each incident's label pill sits, in map units above its tile. Labels
+ * live in map space, so their overlaps do not change with zoom: place the
+ * most severe first and lift any later label clear of those already placed.
+ */
+export const layoutIncidentLabels = (incidents: readonly ViewIncident[]): ReadonlyMap<string, number> => {
+  const items = incidents.map((incident) => {
+    const tile = visualForIncident(incident).tile;
+    const screen = tileToScreen(tile.x, tile.y);
+    const half = 8 + truncate(incident.title, 22).length * 2.15;
+    return { id: incident.id, x: screen.x, y: screen.y - LABEL_LIFT, half, priority: SEVERITY_ORDER[incident.severity] ?? 0 };
+  });
+  items.sort((a, b) => b.priority - a.priority || b.y - a.y || a.id.localeCompare(b.id));
+  const placed: { x: number; y: number; half: number }[] = [];
+  const lifts = new Map<string, number>();
+  for (const item of items) {
+    let y = item.y;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const hit = placed.find((rect) => Math.abs(rect.x - item.x) < rect.half + item.half + 2 && Math.abs(rect.y - y) < LABEL_H + 2);
+      if (!hit) break;
+      y = hit.y - LABEL_H - 3;
+    }
+    placed.push({ x: item.x, y, half: item.half });
+    lifts.set(item.id, item.y - y);
+  }
+  return lifts;
+};
+
+export const IncidentVisuals2D = (props: Props) => {
+  const lifts = layoutIncidentLabels(props.incidents);
+  return (
   <g className="incident-visuals" style={{ pointerEvents: 'none' }}>
     <Defs />
     {props.incidents.map((incident) => {
@@ -1912,7 +1946,10 @@ export const IncidentVisuals2D = (props: Props) => (
           </g>
           {/* One short line per incident keeps ten labels readable; the
               district and details are in the inspector and the tooltip. */}
-          <g className="incident-label" transform={`translate(${screen.x} ${screen.y - 46})`}>
+          {(lifts.get(incident.id) ?? 0) > 0 && (
+            <line x1={screen.x} y1={screen.y - LABEL_LIFT + 7} x2={screen.x} y2={screen.y - LABEL_LIFT - (lifts.get(incident.id) ?? 0) + 7} stroke={alert} strokeWidth="0.8" opacity="0.7" />
+          )}
+          <g className="incident-label" transform={`translate(${screen.x} ${screen.y - LABEL_LIFT - (lifts.get(incident.id) ?? 0)})`}>
             <title>{`${incident.title}: ${where}. ${what}`}</title>
             <rect x={-labelHalf} y={-8} width={labelHalf * 2} height={15} rx={7.5} fill="rgba(8,16,24,0.9)" stroke={alert} strokeWidth="1" />
             <text x={0} y={2.6} textAnchor="middle" fill="#eef4f7" fontSize="7.5" fontWeight="750">
@@ -1926,4 +1963,5 @@ export const IncidentVisuals2D = (props: Props) => (
       <ResponseVisuals2D scenes={props.responseScenes} />
     )}
   </g>
-);
+  );
+};

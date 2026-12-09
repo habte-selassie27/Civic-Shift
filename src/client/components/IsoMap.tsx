@@ -8,6 +8,7 @@ import {
   TILE_WIDTH,
 } from '../../shared/constants';
 import { BUILDING_PROFILE, CITY, DISTRICTS, type CityBuilding, type CityTile } from '../../shared/city';
+import { buildingForm } from '../../shared/world/buildingForm';
 import { findRoute } from '../../shared/routing';
 import { depthSort, tilePolygon, tileToScreen } from '../../shared/iso';
 import { computeCityBounds, fitCityToViewport, type CameraFit } from '../../shared/world/camera';
@@ -51,6 +52,7 @@ import type { ViewIncident } from '../../shared/api';
 import {
   BuildingExtras,
   RiverDetails,
+  BridgeDetails,
   RoadDetails,
   SmokePuffs,
   VegetationDetails,
@@ -148,11 +150,13 @@ const BuildingShape = memo(({
 }) => {
   const { x, y } = tileToScreen(building.x, building.y);
   const profile = BUILDING_PROFILE[building.kind];
-  const h = Math.max(4, profile.height * 11);
-  const hw = TILE_WIDTH / 2 - 4;
-  const hh = TILE_HEIGHT / 2 - 2;
+  // Shared per-building form: varied footprints, heights and colours.
+  const form = buildingForm(building);
+  const h = Math.max(4, form.height * 11);
+  const hw = (TILE_WIDTH / 2 - 4) * (form.width / 0.82);
+  const hh = (TILE_HEIGHT / 2 - 2) * (form.depth / 0.82);
   const damaged = condition === 'damaged';
-  const color = damaged ? '#6b6259' : profile.color;
+  const color = damaged ? '#6b6259' : form.color;
   const industrial = ['factory', 'power', 'power_station', 'substation', 'transformer'].includes(building.kind);
   const hit = (
     <polygon
@@ -178,7 +182,7 @@ const BuildingShape = memo(({
       <polygon points={`${x},${y + hh} ${x + hw},${y} ${x + hw},${y - h} ${x},${y + hh - h}`} fill={color} opacity="0.78" stroke="#17232d" strokeWidth="0.6" />
       <polygon points={`${x},${y - hh - h} ${x + hw},${y - h} ${x},${y + hh - h} ${x - hw},${y - h}`} fill={condition === 'restored' ? '#69c99a' : '#7b6a5d'} opacity="0.92" stroke="#17232d" strokeWidth="0.6" />
       {['home', 'apartment', 'shop', 'restaurant', 'school', 'shelter', 'warehouse', 'community'].includes(building.kind) && (
-        <polygon points={`${x - hw - 1},${y - h} ${x},${y - h - hh - 4} ${x + hw + 1},${y - h}`} fill="#8b5e4b" stroke="#17232d" strokeWidth="0.6" />
+        <polygon points={`${x - hw - 1},${y - h} ${x},${y - h - hh - 4} ${x + hw + 1},${y - h}`} fill={form.roof} stroke="#17232d" strokeWidth="0.6" />
       )}
       {profile.shape === 'stepped' && <polygon points={`${x - 6},${y - h - 2} ${x},${y - h + 1} ${x + 6},${y - h - 2} ${x},${y - h - 5}`} fill="#9aa7b0" stroke="#17232d" strokeWidth="0.5" />}
       {profile.shape === 'tower' && (<g stroke="#8fa2aa" strokeWidth="1.4"><line x1={x} y1={y - h - 2} x2={x} y2={y - h - 12} /><circle cx={x} cy={y - h - 13} r="1.8" fill={night ? '#ffd98a' : '#7bb7e8'} stroke="none" /></g>)}
@@ -209,9 +213,18 @@ const BuildingShape = memo(({
       {/* Windows are only lit when it is dark and the structure still has power. */}
       {!damaged && (
         <g className={unpowered ? 'window-dark' : night ? 'window-lit' : 'window-dim'}>
-          <rect x={x - 7} y={y - h * 0.62} width="3" height="3" />
-          <rect x={x + 4} y={y - h * 0.62} width="3" height="3" />
-          {profile.height > 1.5 && <rect x={x - 1} y={y - h * 0.3} width="3" height="3" />}
+          {/* One row of windows per floor on both visible faces. */}
+          {Array.from({ length: form.floors }, (_, row) => {
+            const wy = y - h + 5 + row * ((h - 8) / form.floors);
+            return (
+              <g key={row}>
+                <rect x={x - hw * 0.72} y={wy + hh * 0.28} width="2.6" height="2.6" />
+                <rect x={x - hw * 0.36} y={wy + hh * 0.62} width="2.6" height="2.6" />
+                <rect x={x + hw * 0.24} y={wy + hh * 0.62} width="2.6" height="2.6" />
+                <rect x={x + hw * 0.58} y={wy + hh * 0.28} width="2.6" height="2.6" />
+              </g>
+            );
+          })}
         </g>
       )}
       {damaged && (
@@ -1088,32 +1101,22 @@ export const IsoMap = (props: IsoMapProps) => {
         <g transform={transform}>
           <g>
             {tiles.map((tile) => {
-              const isWater = tile.terrain === 'water';
+              // The river and bridges are drawn as one continuous shape on top;
+              // their tiles are plain ground underneath.
+              const terrain = tile.terrain === 'water' || tile.terrain === 'bridge' ? 'grass' : tile.terrain;
               return (
                 <polygon
                   key={`tile-${tile.x}-${tile.y}`}
-                  className={`tile tile--${tile.terrain}${tile.district === 'green' ? ' alt' : ''}${isWater && rising ? ' tile--water-rising' : ''}`}
+                  className={`tile tile--${terrain}${tile.district === 'green' ? ' alt' : ''}`}
                   points={tilePolygon(tile.x, tile.y)}
                 />
               );
             })}
           </g>
 
-          {/* riverbanks, reeds, rocks and surface variation */}
+          {/* the river: curved banks, shaded channel, quay walls, reeds */}
           {riverLayer}
-
-          {/* flowing river highlights — direction is part of the derived world state */}
-          <g className="water-flow" style={{ pointerEvents: 'none' }}>
-            {CITY.tiles.filter((tile) => tile.terrain === 'water').map((tile, index) => {
-              const p = tileToScreen(tile.x, tile.y);
-              return (
-                <g key={`flow-${tile.x}-${tile.y}`} className="water-flow__streak" style={{ animationDelay: `${(index % 12) * 220}ms` }}>
-                  <line x1={p.x - 8} y1={p.y + 2} x2={p.x + 6} y2={p.y + 9} stroke={contaminated ? '#9fb27d' : '#bfe6f0'} strokeWidth={rising ? 1.8 : 1.1} opacity={rising ? 0.62 : 0.36} />
-                  <line x1={p.x - 2} y1={p.y - 3} x2={p.x + 9} y2={p.y + 3} stroke={contaminated ? '#82996e' : '#9bd0e2'} strokeWidth="0.8" opacity="0.25" />
-                </g>
-              );
-            })}
-          </g>
+          <BridgeDetails night={night} />
 
           {/* flooded low-lying roads */}
           {env.floodedRoadKeys.map((key) => {
