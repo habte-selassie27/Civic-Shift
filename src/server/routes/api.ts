@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { context, realtime, reddit } from '@devvit/web/server';
+import { context, realtime, reddit, redis } from '@devvit/web/server';
+import { shareTextFor } from '../../shared/shareText';
 import { isUnlimitedTestingScope } from '../../shared/testing';
 import { performQaReset } from './internal';
 import { installationScope, serverNow, trustedIdentity } from '../context';
@@ -316,5 +317,55 @@ api.post('/vote', async (c) => {
       { ok: false, error: 'INTERNAL_ERROR', message: 'Could not record that vote.' },
       500,
     );
+  }
+});
+
+/**
+ * End of shift: post today's result as the player's own comment on this post.
+ * The text is built here from server state (never from the client), and each
+ * player can post it once per day so the thread never fills with repeats.
+ */
+api.post('/share-result', async (c) => {
+  const ctx = serviceContext();
+  const postId = context.postId;
+  if (!ctx.identity) {
+    return c.json({ ok: false, error: 'NOT_SIGNED_IN', message: 'Sign in to Reddit to post your result.' }, 401);
+  }
+  if (!postId) {
+    return c.json({ ok: false, error: 'INVALID_PAYLOAD', message: 'Open the game from its post to comment.' }, 400);
+  }
+  try {
+    const result = await loadGame(redisRepository, ctx);
+    if (!result.ok) return c.json(result, 400);
+    const key = `civic:shared:${ctx.scope}:${result.value.cycleId}:${ctx.identity.playerKey}`;
+    const first = await redis.set(key, '1', { nx: true, expiration: new Date(Date.now() + 2 * 86_400_000) });
+    if (!first) {
+      return c.json({ ok: false, error: 'ALREADY_SHARED', message: 'You already posted today’s result in the comments.' }, 400);
+    }
+    try {
+      // Posted by the app (user-action permissions block uploads on this account), naming the player.
+      await reddit.submitComment({ id: postId, text: `u/${result.value.player.username}'s shift:\n\n${shareTextFor(result.value)}` });
+    } catch (error) {
+      await redis.del(key);
+      throw error;
+    }
+    return c.json({ ok: true, value: { posted: true } });
+  } catch (error) {
+    console.error('[civic] share result failed', error);
+    return c.json({ ok: false, error: 'INTERNAL_ERROR', message: 'Could not post your result. Try again in a moment.' }, 500);
+  }
+});
+
+/** End of shift: follow the subreddit so tomorrow's crisis shows up in the feed. */
+api.post('/subscribe', async (c) => {
+  if (!context.userId) {
+    return c.json({ ok: false, error: 'NOT_SIGNED_IN', message: 'Sign in to Reddit to join.' }, 401);
+  }
+  try {
+    await reddit.subscribeToCurrentSubreddit();
+    return c.json({ ok: true, value: { subscribed: true } });
+  } catch (error) {
+    console.error('[civic] subscribe failed', error);
+    return c.json({ ok: false, error: 'INTERNAL_ERROR', message: 'Could not join the community right now.' }, 500);
   }
 });

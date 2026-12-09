@@ -9,6 +9,8 @@ import { ActivityFeed, CityVerdict, Countdown } from './LiveCity';
 import { ActionBar, InspectorPanel, MissionBoard, RushBanner, TopBar } from './GameHUD';
 import { ReportView } from './ReportView';
 import { FirstRunTutorial, TUTORIAL_STEPS } from './Tutorial';
+import { ShiftComplete } from './ShiftComplete';
+import { shareTextFor, shiftDone } from '../../shared/shareText';
 import { CrewsPanel, HelpView, SeasonPanel } from './InfoViews';
 import { committedFor, createTown, resolveCycle } from '../../shared/engine';
 import { SCENARIO_BY_ID } from '../../shared/scenarios';
@@ -491,7 +493,7 @@ describe('client component rendering', () => {
     const html = renderToStaticMarkup(<FirstRunTutorial onDone={() => undefined} />);
     expect(TUTORIAL_STEPS).toHaveLength(3);
     expect(html).toContain('Step 1 of 3');
-    expect(html).toContain('Pick one operation');
+    expect(html).toContain('Pick an incident');
     expect(html).toContain('Skip tutorial');
     expect(html).toContain('Next');
   });
@@ -647,4 +649,43 @@ it('renders the living city layers driven by the shared simulation', () => {
   expect(html).toContain('data-bus-lane=');
   // Ambient motion never masquerades as an authoritative vehicle.
   expect(html).not.toContain('car-');
+});
+
+describe('end of shift', () => {
+  const spent = (): GameView => {
+    const view = makeView();
+    return {
+      ...view,
+      myRank: 2,
+      player: { ...view.player, signedIn: true, actionPoints: 0, dailyScore: 18, streak: 4 },
+      missions: view.missions.map((mission, index) => ({ ...mission, completed: index === 0 })),
+    };
+  };
+
+  it('is done only once a signed-in player has spent today\'s actions', () => {
+    const view = spent();
+    expect(shiftDone(view)).toBe(true);
+    expect(shiftDone({ ...view, player: { ...view.player, actionPoints: 2 } })).toBe(false);
+    expect(shiftDone({ ...view, unlimitedActions: true })).toBe(false);
+    expect(shiftDone({ ...view, player: { ...view.player, signedIn: false } })).toBe(false);
+  });
+
+  it('shows one result card with the city grid, stats and next steps', () => {
+    const view = spent();
+    const html = renderToStaticMarkup(<ShiftComplete view={view} onClose={() => undefined} onRush={() => undefined} />);
+    expect(html).toContain('Shift complete');
+    expect(html).toContain('🟩');
+    expect(html).toContain('#2');
+    expect(html).toContain('Post my result');
+    expect(html).toContain('Join for tomorrow');
+    expect(html).toContain('Daily Rush');
+  });
+
+  it('builds a spoiler-free comment from the view', () => {
+    const text = shareTextFor(spent());
+    expect(text).toContain('CIVIC SHIFT · Day');
+    expect(text).toContain('18 pts · rank #2 · 🔥 4-day streak');
+    expect(text).toMatch(/^\*\*CIVIC SHIFT/);
+    expect(text).toContain(`1/${spent().missions.length} fixed citywide`);
+  });
 });

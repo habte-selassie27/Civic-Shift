@@ -88,3 +88,23 @@ export const postQaReset = async (): Promise<boolean> => {
     return false;
   }
 };
+
+/** End-of-shift actions that return no game state, only success or a message. */
+const postSimple = async (path: string): Promise<{ readonly ok: boolean; readonly message: string }> => {
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: '{}',
+    });
+    const body = (await response.json()) as { ok?: boolean; message?: string };
+    return { ok: body.ok === true, message: body.message ?? '' };
+  } catch {
+    return { ok: false, message: 'Could not reach Reddit. Try again.' };
+  }
+};
+
+/** Post today's result as your own comment on the game post (once a day). */
+export const postShareResult = () => postSimple('/api/share-result');
+/** Join the subreddit so tomorrow's crisis shows up in your feed. */
+export const postSubscribe = () => postSimple('/api/subscribe');

@@ -20,6 +20,8 @@ import { demoResponseFor, responseSceneFor, type ResponseScene } from '../shared
 import { ReportView } from './components/ReportView';
 import { CrewsPanel, HelpView, HistoryView, SeasonPanel, StandingsView } from './components/InfoViews';
 import { FirstRunTutorial, shouldShowTutorial } from './components/Tutorial';
+import { markShiftCardSeen, shiftCardSeen, ShiftComplete } from './components/ShiftComplete';
+import { shiftDone } from '../shared/shareText';
 import { freshScoreEntries, TICKER_MAX, TICKER_MS } from './scoreTicker';
 import { crewById } from '../shared/crews';
 import type { ScoreFeedEntry } from '../shared/api';
@@ -149,6 +151,7 @@ export const App = () => {
   const [effort, setEffort] = useState(1);
   const [panel, setPanel] = useState<Panel>(null);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [shiftCardOpen, setShiftCardOpen] = useState(false);
   const webgl = useMemo(() => supportsWebGL(), []);
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('2d');
   const tutorialChecked = useRef(false);
@@ -222,6 +225,14 @@ export const App = () => {
     tutorialChecked.current = true;
     if (view.player.history.length === 0 && shouldShowTutorial()) setTutorialOpen(true);
   }, [view]);
+
+  // The end screen opens by itself once per day, the moment the shift is done.
+  const isShiftDone = view ? shiftDone(view) : false;
+  useEffect(() => {
+    if (!view || !isShiftDone || tutorialOpen || shiftCardSeen(view.cycleId)) return;
+    markShiftCardSeen(view.cycleId);
+    setShiftCardOpen(true);
+  }, [view?.cycleId, isShiftDone, tutorialOpen]);
 
   useEffect(() => {
     const incident = view?.incidents.find((item) => item.id === incidentId);
@@ -614,13 +625,6 @@ export const App = () => {
                 <button className="btn btn--primary btn--small" onClick={() => setViewMode((mode) => (mode === '3d' ? '2d' : '3d'))}>
                   {viewMode === '3d' ? 'Switch to 2D map' : 'Switch to 3D city'}
                 </button>
-                <button className="btn btn--small" onClick={() => { overview(); cameraControls.current?.resetCamera(); }}>Reset view</button>
-                <button className="btn btn--small" onClick={() => { cameraControls.current?.fitCity(); }}>Fit city</button>
-                <button className="btn btn--small" title="Fill the panel width" onClick={() => cameraControls.current?.fillWidth()}>Fill width</button>
-                <button className="btn btn--small" aria-label="Rotate city left" title="Rotate left 45°" onClick={() => cameraControls.current?.rotateLeft()}>↺</button>
-                <button className="btn btn--small" aria-label="Rotate city right" title="Rotate right 45°" onClick={() => cameraControls.current?.rotateRight()}>↻</button>
-                <button className="btn btn--small" aria-label="Zoom in" title="Zoom in" onClick={() => cameraControls.current?.zoomIn()}>+</button>
-                <button className="btn btn--small" aria-label="Zoom out" title="Zoom out" onClick={() => cameraControls.current?.zoomOut()}>−</button>
                 {(previewIncident !== null || responseDemoOn) && (
                   <button className="btn btn--small" onClick={exitPreview}>
                     Exit preview
@@ -636,19 +640,10 @@ export const App = () => {
                   </button>
                 )}
                 <button className="btn btn--small" aria-pressed={audioPanelOpen} onClick={() => setAudioPanelOpen((value) => !value)}>Audio</button>
-                <button
-                  className="btn btn--small"
-                  title="Clear today's shared state and load a fresh 10-incident shift"
-                  disabled={resetting}
-                  onClick={() => { void resetGame(); }}
-                >
-                  {resetting ? 'Resetting…' : 'QA reset'}
-                </button>
-                <button className="btn btn--small" onClick={() => { const id = demo?.incident.id ?? qaPinned?.id ?? incidentId; if (id) cameraControls.current?.focusIncident(id); }}>Focus incident</button>
                 <button className="btn btn--small" onClick={() => setFocusMode((value) => !value)} aria-pressed={focusMode}>
                   {focusMode ? 'Exit focus' : 'Focus city'}
                 </button>
-                <select
+                {(qaMode || viewOptionsOpen) && <select
                   className="incident-preview"
                   aria-label={qaMode ? 'Play any incident in the live city' : 'Preview incident in the active city'}
                   value={previewIncident ?? (qaMode && qaPinnedNumber !== null && !responseDemoOn ? qaPinnedNumber : '')}
@@ -675,7 +670,7 @@ export const App = () => {
                       {spec.number}. {spec.title}
                     </option>
                   ))}
-                </select>
+                </select>}
                 <button
                   className="btn btn--small"
                   aria-expanded={viewOptionsOpen}
@@ -685,8 +680,12 @@ export const App = () => {
                 </button>
                 {viewOptionsOpen && (
                   <span className="world-caption__more">
+                    <button className="btn btn--small" onClick={() => { overview(); cameraControls.current?.resetCamera(); }}>Reset view</button>
+                    <button className="btn btn--small" onClick={() => { cameraControls.current?.fitCity(); }}>Fit city</button>
+                    <button className="btn btn--small" title="Fill the panel width" onClick={() => cameraControls.current?.fillWidth()}>Fill width</button>
+                    <button className="btn btn--small" onClick={() => { const id = demo?.incident.id ?? qaPinned?.id ?? incidentId; if (id) cameraControls.current?.focusIncident(id); }}>Focus incident</button>
                     <button className="btn btn--small" onClick={() => { if (unitId) cameraControls.current?.focusVehicle(unitId); }}>Focus unit</button>
-                    <button className="btn btn--small" onClick={() => setShowPerf((value) => !value)}>Perf</button>
+                    {qaMode && <button className="btn btn--small" onClick={() => setShowPerf((value) => !value)}>Perf</button>}
                     <button className="btn btn--small" onClick={() => setWideMap((value) => !value)}>
                       {wideMap ? 'Show panels' : 'Wide map'}
                     </button>
@@ -700,10 +699,6 @@ export const App = () => {
             <span>
               {displayScenario.briefing}
               <span className="city-memory">City memory: {cityMemory}</span>
-              {view.escalationLevel > 0
-                ? ` Escalation ${view.escalationLevel}/3: incidents nobody has engaged lose ${view.escalationLevel} effective units.`
-                : ''}
-              {view.evolutionLog.length > 0 ? ` ${view.evolutionLog[view.evolutionLog.length - 1]}` : ''}
             </span>
           </div>
           {showPerf && (
@@ -802,6 +797,18 @@ export const App = () => {
       )}
 
       {tutorialOpen && <FirstRunTutorial onDone={() => setTutorialOpen(false)} />}
+      {isShiftDone && !shiftCardOpen && (
+        <button className="btn btn--primary shift-done__reopen" onClick={() => setShiftCardOpen(true)}>
+          🏁 Your shift result
+        </button>
+      )}
+      {shiftCardOpen && view && (
+        <ShiftComplete
+          view={view}
+          onClose={() => setShiftCardOpen(false)}
+          onRush={() => { setShiftCardOpen(false); void startRush(); }}
+        />
+      )}
 
       {audioPanelOpen && (
         <section className="audio-panel" aria-label="Audio settings">
