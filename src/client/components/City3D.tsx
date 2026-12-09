@@ -16,7 +16,6 @@ import { familyForVariant, type VehicleFamily } from './vehicles/vehicleMeshes';
 import { variantForTrafficKind, variantForUnitType } from './vehicles/vehicleCatalog';
 import { ambientScaleFor, AMBIENT_ROAD_Y, vehicleBatch } from './vehicles/vehicleBatches';
 import { DEPOT, findRoute, pointAlongRoute } from '../../shared/routing';
-import { roadKeyFor } from '../../shared/world/road-graph';
 import {
   QUALITY_SETTINGS,
   VISIBLE_PEDESTRIAN_TARGET,
@@ -30,6 +29,10 @@ import { createTrafficRoutes, trafficPosesAt } from '../../shared/world/traffic'
 import { hashString } from '../../shared/daily';
 import { createPedestrianRoutes, pedestrianPosesAt } from '../../shared/world/pedestrians';
 import { IncidentVisuals3D } from './IncidentVisuals3D';
+import { SCALE, world } from './city3d/space';
+import { buildingForm } from '../../shared/world/buildingForm';
+import { Streets3D } from './city3d/Streets3D';
+import { River3D } from './city3d/River3D';
 import type { ResponseScene } from '../../shared/world/response';
 
 type City3DProps = {
@@ -64,14 +67,9 @@ type City3DProps = {
 
 export type PerfSample = { readonly fps: number; readonly calls: number; readonly triangles: number };
 
-const SCALE = 1.15;
 
 /** How long a focused district stays lit in the 3D city before fading out. */
 const DISTRICT_HIGHLIGHT_MS = 10_000;
-const world = (x: number, y: number): [number, number] => [
-  (x - 3) * SCALE,
-  (y - 3) * SCALE,
-];
 
 /**
  * Home isometric camera offset from the city centre (the initial camera pose).
@@ -134,7 +132,7 @@ export const cityCorners = (): THREE.Vector3[] => {
   }
   for (const building of CITY.buildings) {
     const [wx, wz] = world(building.x, building.y);
-    const top = BUILDING_PROFILE[building.kind]?.height ?? 1;
+    const top = buildingForm(building).height;
     points.push(
       new THREE.Vector3(wx - half, top, wz - half),
       new THREE.Vector3(wx + half, top, wz - half),
@@ -302,7 +300,7 @@ const Building = ({
   readonly onSelect: (key: string) => void;
 }) => {
   const [wx, wz] = world(tile.x, tile.y);
-  const h = BUILDING_PROFILE[tile.kind].height;
+  const h = buildingForm(tile).height;
   const damaged = condition === 'damaged';
   const worksite = condition === 'worksite';
   const restored = condition === 'restored';
@@ -483,12 +481,13 @@ const Roofs = () => {
     const color = new THREE.Color();
     buildings.forEach((building, index) => {
       const [wx, wz] = world(building.x, building.y);
-      const height = BUILDING_PROFILE[building.kind].height;
-      dummy.position.set(wx, height + 0.22, wz);
+      const form = buildingForm(building);
+      dummy.position.set(wx, form.height + 0.22, wz);
       dummy.rotation.y = Math.PI / 4;
+      dummy.scale.set(form.width / 0.82, 1, form.depth / 0.82);
       dummy.updateMatrix();
       mesh.setMatrixAt(index, dummy.matrix);
-      color.set(BUILDING_PROFILE[building.kind].color).multiplyScalar(0.65);
+      color.set(form.roof);
       mesh.setColorAt(index, color);
     });
     mesh.instanceMatrix.needsUpdate = true;
@@ -510,24 +509,38 @@ const Windows = ({ night }: { readonly night: boolean }) => {
       }),
     [night],
   );
+  // One row of windows per floor on the two faces the isometric camera sees.
   const spots = useMemo(
     () =>
-      CITY.buildings.flatMap((building) =>
-        [-0.22, 0.22].map((offset) => ({
-          building,
-          offset,
-        })),
-      ),
+      CITY.buildings
+        .filter((building) => !GREEN_KINDS.has(building.kind))
+        .flatMap((building) => {
+          const form = buildingForm(building);
+          const rows = Array.from({ length: form.floors }, (_, row) => row);
+          return rows.flatMap((row) =>
+            [-0.27, 0.27].flatMap((offset) => [
+              { building, face: 'z' as const, offset: offset * form.width, row },
+              { building, face: 'x' as const, offset: offset * form.depth, row },
+            ]),
+          );
+        }),
     [],
   );
   useEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
     const dummy = new THREE.Object3D();
-    spots.forEach(({ building, offset }, index) => {
+    spots.forEach(({ building, face, offset, row }, index) => {
       const [wx, wz] = world(building.x, building.y);
-      const height = BUILDING_PROFILE[building.kind].height;
-      dummy.position.set(wx + offset, height * 0.62, wz + 0.42);
+      const form = buildingForm(building);
+      const y = Math.min(form.height - 0.12, 0.26 + row * (form.height - 0.2) / Math.max(1, form.floors));
+      if (face === 'z') {
+        dummy.position.set(wx + offset, y, wz + form.depth / 2 + 0.005);
+        dummy.rotation.set(0, 0, 0);
+      } else {
+        dummy.position.set(wx + form.width / 2 + 0.005, y, wz + offset);
+        dummy.rotation.set(0, Math.PI / 2, 0);
+      }
       dummy.updateMatrix();
       mesh.setMatrixAt(index, dummy.matrix);
     });
@@ -672,100 +685,6 @@ const AmbientTraffic = ({
         </group>
       ))}
     </>
-  );
-};
-
-const WaterRipples = ({ wet }: { readonly wet: boolean }) => {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const geometry = useMemo(() => new THREE.RingGeometry(0.22, 0.29, 16), []);
-  const material = useMemo(
-    () => new THREE.MeshBasicMaterial({ color: '#a9d8ee', transparent: true, opacity: 0.42, side: THREE.DoubleSide }),
-    [],
-  );
-  const tiles = useMemo(() => CITY.tiles.filter((tile) => tile.terrain === 'water'), []);
-  useFrame(({ clock }) => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    const dummy = new THREE.Object3D();
-    tiles.forEach((tile, index) => {
-      const [wx, wz] = world(tile.x, tile.y);
-      const pulse = 0.75 + Math.sin(clock.elapsedTime * 1.4 + index) * 0.25;
-      dummy.position.set(wx, 0.07, wz);
-      dummy.rotation.x = -Math.PI / 2;
-      dummy.scale.setScalar(pulse);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(index, dummy.matrix);
-    });
-    mesh.instanceMatrix.needsUpdate = true;
-  });
-  if (tiles.length === 0) return null;
-  return (
-    <instancedMesh ref={ref} args={[geometry, material, tiles.length]} visible={wet || tiles.length > 0} />
-  );
-};
-
-/** Raised pavement lanes on BOTH sides of every carriageway (bridges excluded).
- *  Pedestrian routes use the shared lane offset so citizens walk on these strips
- *  instead of through traffic. */
-const Sidewalks = () => {
-  const segments = useMemo(() => {
-    const keys = new Set(CITY.roads.map((road) => roadKeyFor(road.x, road.y)));
-    type Segment = {
-      readonly key: string;
-      readonly position: [number, number, number];
-      readonly size: [number, number, number];
-      readonly curbPosition: [number, number, number];
-      readonly curbSize: [number, number, number];
-    };
-    const result: Segment[] = [];
-    const edge = SCALE / 2 - 0.1;
-    const width = 0.2;
-    for (const road of CITY.roads) {
-      if (road.terrain === 'bridge') continue;
-      const [wx, wz] = world(road.x, road.y);
-      const horizontal = keys.has(roadKeyFor(road.x - 1, road.y)) || keys.has(roadKeyFor(road.x + 1, road.y));
-      const vertical = keys.has(roadKeyFor(road.x, road.y - 1)) || keys.has(roadKeyFor(road.x, road.y + 1));
-      if (horizontal || !vertical) {
-        for (const side of [-1, 1] as const) {
-          result.push({
-            key: `walk-x-${road.x}-${road.y}-${side}`,
-            position: [wx, 0.06, wz + side * edge],
-            size: [SCALE, 0.1, width],
-            curbPosition: [wx, 0.065, wz + side * (edge + width / 2)],
-            curbSize: [SCALE, 0.11, 0.045],
-          });
-        }
-      }
-      if (vertical || !horizontal) {
-        for (const side of [-1, 1] as const) {
-          result.push({
-            key: `walk-z-${road.x}-${road.y}-${side}`,
-            position: [wx + side * edge, 0.06, wz],
-            size: [width, 0.1, SCALE],
-            curbPosition: [wx + side * (edge + width / 2), 0.065, wz],
-            curbSize: [0.045, 0.11, SCALE],
-          });
-        }
-      }
-    }
-    return result;
-  }, []);
-
-  return (
-    <group>
-      {segments.map((segment) => (
-        <group key={segment.key}>
-          <mesh position={segment.position} receiveShadow>
-            <boxGeometry args={segment.size} />
-            <meshStandardMaterial color="#d6c6a8" roughness={0.95} />
-          </mesh>
-          <mesh position={segment.curbPosition}>
-            <boxGeometry args={segment.curbSize} />
-            <meshStandardMaterial color="#8a795f" roughness={1} />
-          </mesh>
-        </group>
-      ))}
-    </group>
   );
 };
 
@@ -921,14 +840,15 @@ const HotelSigns = () => {
     <group>
       {hotels.map((building) => {
         const [wx, wz] = world(building.x, building.y);
-        const h = BUILDING_PROFILE[building.kind].height;
+        const form = buildingForm(building);
+        const h = form.height;
         return (
           <group key={building.id}>
-            <mesh position={[wx, h * 0.62, wz + 0.44]}>
+            <mesh position={[wx, h * 0.62, wz + form.depth / 2 + 0.02]}>
               <planeGeometry args={[0.64, 0.2]} />
               <meshBasicMaterial map={texture} transparent depthTest={false} side={THREE.DoubleSide} />
             </mesh>
-            <mesh position={[wx + 0.44, h * 0.62, wz]} rotation={[0, Math.PI / 2, 0]}>
+            <mesh position={[wx + form.width / 2 + 0.02, h * 0.62, wz]} rotation={[0, Math.PI / 2, 0]}>
               <planeGeometry args={[0.64, 0.2]} />
               <meshBasicMaterial map={texture} transparent depthTest={false} side={THREE.DoubleSide} />
             </mesh>
@@ -961,7 +881,7 @@ const ShapeDetails = () => {
         material: new THREE.MeshStandardMaterial({ color: '#9aa7b0', roughness: 0.8 }),
         transform: (building: CityBuilding, dummy: THREE.Object3D) => {
           const [wx, wz] = world(building.x, building.y);
-          dummy.position.set(wx, BUILDING_PROFILE[building.kind].height + 0.28, wz);
+          dummy.position.set(wx, buildingForm(building).height + 0.28, wz);
           dummy.updateMatrix();
         },
       },
@@ -971,7 +891,7 @@ const ShapeDetails = () => {
         material: new THREE.MeshStandardMaterial({ color: '#8fa2aa', emissive: '#7bb7e8', emissiveIntensity: 0.5 }),
         transform: (building: CityBuilding, dummy: THREE.Object3D) => {
           const [wx, wz] = world(building.x, building.y);
-          dummy.position.set(wx, BUILDING_PROFILE[building.kind].height + 0.5, wz);
+          dummy.position.set(wx, buildingForm(building).height + 0.5, wz);
           dummy.updateMatrix();
         },
       },
@@ -981,7 +901,7 @@ const ShapeDetails = () => {
         material: new THREE.MeshStandardMaterial({ color: '#6c6259', roughness: 0.9 }),
         transform: (building: CityBuilding, dummy: THREE.Object3D) => {
           const [wx, wz] = world(building.x, building.y);
-          dummy.position.set(wx - 0.18, BUILDING_PROFILE[building.kind].height + 0.28, wz);
+          dummy.position.set(wx - 0.18, buildingForm(building).height + 0.28, wz);
           dummy.updateMatrix();
         },
       },
@@ -991,7 +911,7 @@ const ShapeDetails = () => {
         material: new THREE.MeshStandardMaterial({ color: '#a9c9d1', metalness: 0.2, roughness: 0.5 }),
         transform: (building: CityBuilding, dummy: THREE.Object3D) => {
           const [wx, wz] = world(building.x, building.y);
-          dummy.position.set(wx, BUILDING_PROFILE[building.kind].height + 0.28, wz);
+          dummy.position.set(wx, buildingForm(building).height + 0.28, wz);
           dummy.updateMatrix();
         },
       },
@@ -1011,7 +931,7 @@ const ShapeDetails = () => {
         material: new THREE.MeshStandardMaterial({ color: '#c9b78f', metalness: 0.15, roughness: 0.6 }),
         transform: (building: CityBuilding, dummy: THREE.Object3D) => {
           const [wx, wz] = world(building.x, building.y);
-          dummy.position.set(wx, BUILDING_PROFILE[building.kind].height + 0.1, wz);
+          dummy.position.set(wx, buildingForm(building).height + 0.1, wz);
           dummy.updateMatrix();
         },
       },
@@ -1092,13 +1012,13 @@ const InstancedBuildings = ({
     const color = new THREE.Color();
     buildings.forEach((building, index) => {
       const [wx, wz] = world(building.x, building.y);
-      const height = BUILDING_PROFILE[building.kind].height;
-      dummy.position.set(wx, height / 2, wz);
-      dummy.scale.set(1, height, 1);
+      const form = buildingForm(building);
+      dummy.position.set(wx, form.height / 2, wz);
+      dummy.scale.set(form.width / 0.82, form.height, form.depth / 0.82);
       dummy.updateMatrix();
       mesh.setMatrixAt(index, dummy.matrix);
       const condition = conditions[`${building.x},${building.y}`];
-      color.set(condition === 'damaged' ? '#6b6259' : BUILDING_PROFILE[building.kind].color);
+      color.set(condition === 'damaged' ? '#6b6259' : form.color);
       if (building.id === selectedId) color.lerp(new THREE.Color('#f2a65a'), 0.55);
       if (condition === 'restored') color.lerp(new THREE.Color('#69d6a0'), 0.35);
       mesh.setColorAt(index, color);
@@ -1427,8 +1347,9 @@ const CameraController = ({
     const fit = () => {
       applyCityFit(ortho, size, controls);
     };
-    /** Centres on a tile/vehicle while keeping the city on screen. */
-    const focus = (x: number, y: number, zoom: number) => {
+    /** Centres on a tile/vehicle. `closeness` is relative to the zoom that
+     *  fits the whole city, so focus works the same however big the city is. */
+    const focus = (x: number, y: number, closeness: number) => {
       const [wx, wz] = world(x, y);
       const center = new THREE.Vector3(wx, 0.4, wz);
       // Keep the angle the player chose by dragging/rotating. Reset is the
@@ -1439,7 +1360,7 @@ const CameraController = ({
       ortho.lookAt(center);
       ortho.updateMatrixWorld(true);
       const fitZoom = projectedFitZoom(ortho, size);
-      ortho.zoom = Math.max(fitZoom, Math.min(zoom, fitZoom * 8));
+      ortho.zoom = fitZoom * Math.max(1, Math.min(closeness, 8));
       apply();
       if (orbitControls?.target) { orbitControls.target.copy(center); orbitControls.update?.(); }
     };
@@ -1492,16 +1413,16 @@ const CameraController = ({
         const district = DISTRICTS.find((item) => item.id === districtId);
         if (!district) return;
         const center = districtCenter(district.id as DistrictId);
-        focus(center.x, center.y, 42);
+        focus(center.x, center.y, 2.2);
       },
       focusPoint: (x, y) => {
         // Wide enough to read the incident inside the surrounding city.
-        focus(x, y, 40);
+        focus(x, y, 2.2);
       },
       focusIncident: (incidentId) => {
         const incident = incidents.find((item) => item.id === incidentId);
         if (!incident) return;
-        focus(incident.tile.x, incident.tile.y, 62);
+        focus(incident.tile.x, incident.tile.y, 3);
       },
       focusVehicle: (vehicleId) => {
         const unit = units.find((item) => item.id === vehicleId);
@@ -1509,7 +1430,7 @@ const CameraController = ({
         const total = Math.max(1, Date.parse(unit.etaAt) - Date.parse(unit.startedAt));
         const progress = Math.min(1, (Date.now() - Date.parse(unit.startedAt)) / total);
         const point = pointAlongRoute(unit.route, progress);
-        focus(point.x, point.y, 62);
+        focus(point.x, point.y, 3);
       },
     };
     controlsRef.current = cameraControls;
@@ -1775,6 +1696,11 @@ const CityWorld = ({
       ]),
     [roadStates, environment],
   );
+  // Closed roads are tinted red; flooded ones already show water.
+  const blockedRoadTiles = useMemo(
+    () => new Set(Object.entries(roadStates).filter(([, state]) => state.blocked).map(([key]) => key)),
+    [roadStates],
+  );
 
   return (
     <>
@@ -1846,64 +1772,18 @@ const CityWorld = ({
             </mesh>
           );
         }
-        if (tile.terrain === 'water' || (wet && tile.terrain === 'road')) {
+        if (wet && tile.terrain === 'road') {
           return (
-            <mesh key={`water-${tile.x}-${tile.y}`} rotation={[-Math.PI / 2, 0, 0]} position={[wx, wet ? 0.05 : 0.01, wz]}>
+            <mesh key={`wet-${tile.x}-${tile.y}`} rotation={[-Math.PI / 2, 0, 0]} position={[wx, 0.05, wz]}>
               <planeGeometry args={[SCALE * 0.99, SCALE * 0.99]} />
-              <meshStandardMaterial
-                color={wet ? '#3b7fa3' : '#2f6d8d'}
-                transparent
-                opacity={wet ? 0.8 : 0.95}
-                metalness={0.35}
-                roughness={0.2}
-              />
+              <meshStandardMaterial color="#3b7fa3" transparent opacity={0.45} metalness={0.35} roughness={0.2} />
             </mesh>
           );
         }
-        if (tile.terrain !== 'road') return null;
-        return (
-          <group
-            key={`road-${tile.x}-${tile.y}`}
-            position={[wx, 0.02, wz]}
-            onClick={(event) => {
-              if (!onSelectRoad) return;
-              event.stopPropagation();
-              onSelectRoad(`${tile.x},${tile.y}`);
-            }}
-          >
-            <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-              <planeGeometry args={[SCALE, SCALE]} />
-              <meshStandardMaterial
-                color={roadStates[`${tile.x},${tile.y}`]?.blocked ? '#a55252' : '#767f88'}
-                roughness={1}
-              />
-            </mesh>
-            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.006, 0]}>
-              <planeGeometry args={[0.05, 0.44]} />
-              <meshBasicMaterial color="#e8d9a3" transparent opacity={0.7} />
-            </mesh>
-            {tile.x % 4 === 0 && tile.y % 4 === 0 && (
-              <group>
-                {[-0.32, -0.16, 0, 0.16, 0.32].map((offset) => (
-                  <mesh key={`cw-${offset}`} rotation={[-Math.PI / 2, 0, 0]} position={[offset, 0.009, 0.42]}>
-                    <planeGeometry args={[0.06, 0.18]} />
-                    <meshBasicMaterial color="#f1e9d2" transparent opacity={0.85} />
-                  </mesh>
-                ))}
-                <mesh position={[0.42, 0.28, 0.42]}>
-                  <cylinderGeometry args={[0.018, 0.018, 0.56, 6]} />
-                  <meshStandardMaterial color="#3c4750" />
-                </mesh>
-                <mesh position={[0.42, 0.58, 0.42]}>
-                  <sphereGeometry args={[0.06, 8, 8]} />
-                  <meshStandardMaterial color="#f2b84b" emissive="#f2a65a" emissiveIntensity={0.8} />
-                </mesh>
-              </group>
-            )}
-          </group>
-        );
+        return null;
       })}
-      <Sidewalks />
+      <Streets3D night={night} blocked={blockedRoadTiles} onSelectRoad={onSelectRoad} />
+      <River3D night={night} />
       <Trees max={settings.trees} />
       <ShapeDetails />
       <KindDetails />
@@ -1916,22 +1796,7 @@ const CityWorld = ({
         wet={wet}
         waterLevel={environment?.waterLevel ?? 16}
       />
-      <WaterRipples wet={wet} />
       <FloodedRoads keys={environment?.floodedRoadKeys ?? []} />
-      {CITY.tiles.filter((tile) => tile.terrain === 'bridge').map((tile) => {
-        const [wx, wz] = world(tile.x, tile.y);
-        return (
-          <group key={`bridge-${tile.x}-${tile.y}`} position={[wx, 0.16, wz]}>
-            <mesh castShadow receiveShadow><boxGeometry args={[SCALE, 0.12, SCALE * 1.05]} /><meshStandardMaterial color="#98a4ad" roughness={0.8} /></mesh>
-            {[-0.45, 0.45].map((offset) => (
-              <mesh key={offset} position={[offset, 0.12, 0]}>
-                <boxGeometry args={[0.05, 0.18, SCALE]} />
-                <meshStandardMaterial color="#c2ccd2" />
-              </mesh>
-            ))}
-          </group>
-        );
-      })}
       <InstancedBuildings
         buildings={CITY.buildings.filter(
           (building) => !LANDMARK_KINDS.has(building.kind) && !GREEN_KINDS.has(building.kind),

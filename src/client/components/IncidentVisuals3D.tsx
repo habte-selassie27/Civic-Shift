@@ -8,11 +8,11 @@
  * tilted supports; fire incidents gain hazard perimeters and responding engines.
  */
 
-import { useEffect, useMemo, useRef, type ReactElement } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactElement } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import { Line } from '@react-three/drei';
 import * as THREE from 'three';
-import { BUILDING_PROFILE, CITY, buildingAt } from '../../shared/city';
+import { CITY, buildingAt } from '../../shared/city';
 import { DISTRICT_LABELS } from '../../shared/constants';
 import type { ViewIncident } from '../../shared/api';
 import {
@@ -24,12 +24,9 @@ import {
 } from '../../shared/world/incidentVisuals';
 import { CREW_WALK_MS, responseStatusText, type ResponseCrew, type ResponseScene, type ResponseTemplate } from '../../shared/world/response';
 import type { UnitType } from '../../shared/types';
+import { world } from './city3d/space';
+import { buildingForm } from '../../shared/world/buildingForm';
 
-const SCALE = 1.15;
-const world = (x: number, y: number): [number, number] => [
-  (x - 3) * SCALE,
-  (y - 3) * SCALE,
-];
 
 /** Effects are deliberately oversized so an incident reads from a city-wide view. */
 const EXAGGERATE = 1.3;
@@ -135,7 +132,15 @@ const AttentionBeacon = ({ color, height }: {
   );
 };
 
-const IncidentLabel = ({ title, subtitle, color, position }: {
+const LABEL_SCALE: [number, number, number] = [3.6, 0.9, 1];
+
+/** Labels register here so LabelLayout can keep them from overlapping on screen. */
+type LabelEntry = { readonly sprite: THREE.Sprite; readonly baseY: number; readonly priority: number };
+const LabelRegistry = createContext<Map<string, LabelEntry> | null>(null);
+
+const IncidentLabel = ({ id, priority, title, subtitle, color, position }: {
+  readonly id: string;
+  readonly priority: number;
   readonly title: string;
   readonly subtitle: string;
   readonly color: string;
@@ -147,11 +152,68 @@ const IncidentLabel = ({ title, subtitle, color, position }: {
   );
   // The response status rewrites the subtitle every second; free each old texture.
   useEffect(() => () => texture.dispose(), [texture]);
+  const ref = useRef<THREE.Sprite>(null);
+  const registry = useContext(LabelRegistry);
+  const baseY = position[1];
+  useEffect(() => {
+    const sprite = ref.current;
+    if (!registry || !sprite) return undefined;
+    registry.set(id, { sprite, baseY, priority });
+    return () => { registry.delete(id); };
+  }, [registry, id, baseY, priority]);
   return (
-    <sprite position={position} scale={[3.6, 0.9, 1]} renderOrder={20}>
+    <sprite ref={ref} position={position} scale={LABEL_SCALE} renderOrder={20}>
       <spriteMaterial map={texture} transparent depthTest={false} depthWrite={false} />
     </sprite>
   );
+};
+
+/**
+ * Keeps incident labels readable: a few times a second, project every label
+ * to the screen and lift any that overlaps one already placed, until it is
+ * clear. Higher-priority (more severe) labels keep their spot.
+ */
+const LabelLayout = ({ registry }: { readonly registry: Map<string, LabelEntry> }) => {
+  const { camera, size } = useThree();
+  const frame = useRef(0);
+  const point = useMemo(() => new THREE.Vector3(), []);
+  const above = useMemo(() => new THREE.Vector3(), []);
+  useFrame(() => {
+    frame.current += 1;
+    if (frame.current % 6 !== 0 || registry.size < 2) return;
+    const toScreen = (v: THREE.Vector3): { x: number; y: number } => {
+      v.project(camera);
+      return { x: (v.x + 1) * size.width / 2, y: (1 - v.y) * size.height / 2 };
+    };
+    const entries = [...registry.values()].map((entry) => {
+      entry.sprite.position.y = entry.baseY;
+      entry.sprite.updateMatrixWorld(true);
+      point.setFromMatrixPosition(entry.sprite.matrixWorld);
+      above.copy(point).add(new THREE.Vector3(0, 1, 0));
+      const base = toScreen(point.clone());
+      const up = toScreen(above.clone());
+      // Pixels per world unit, from how big the sprite and one unit of height project.
+      const corner = toScreen(point.clone().add(new THREE.Vector3(0, LABEL_SCALE[1] / 2, 0)));
+      const perUnitY = Math.max(1e-3, base.y - up.y);
+      const scale = camera instanceof THREE.OrthographicCamera
+        ? camera.zoom * size.height / Math.max(1e-3, camera.top - camera.bottom)
+        : Math.max(1e-3, (base.y - corner.y) * 2 / LABEL_SCALE[1]);
+      return { entry, base, perUnitY, w: LABEL_SCALE[0] * scale, h: LABEL_SCALE[1] * scale };
+    });
+    entries.sort((a, b) => b.entry.priority - a.entry.priority || b.base.y - a.base.y);
+    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    for (const item of entries) {
+      let y = item.base.y;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const hit = placed.find((rect) => Math.abs(rect.x - item.base.x) < (rect.w + item.w) / 2 && Math.abs(rect.y - y) < (rect.h + item.h) / 2 + 2);
+        if (!hit) break;
+        y = hit.y - (hit.h + item.h) / 2 - 3;
+      }
+      placed.push({ x: item.base.x, y, w: item.w, h: item.h });
+      item.entry.sprite.position.y = item.entry.baseY + (item.base.y - y) / item.perUnitY;
+    }
+  });
+  return null;
 };
 
 type Props = {
@@ -907,7 +969,7 @@ const PresetEffects3D = ({ recipe, height, smokeEnabled, tile, intensity, kind }
       .map((building) => {
         const [bx, bz] = world(building.x, building.y);
         const [wx, wz] = world(tile.x, tile.y);
-        const h = BUILDING_PROFILE[building.kind].height;
+        const h = buildingForm(building).height;
         return (
           <mesh key={`dim-${building.id}`} position={[bx - wx, h * 0.5, bz - wz + 0.43]}>
             <planeGeometry args={[0.62, h]} />
@@ -2160,13 +2222,18 @@ const ResponseVisuals3D = ({ scenes }: { readonly scenes: readonly ResponseScene
   </group>
 );
 
-export const IncidentVisuals3D = (props: Props) => (
-  <>
+const SEVERITY_PRIORITY: Record<string, number> = { critical: 3, high: 2, moderate: 1, low: 0 };
+
+export const IncidentVisuals3D = (props: Props) => {
+  const registry = useMemo(() => new Map<string, LabelEntry>(), []);
+  return (
+  <LabelRegistry.Provider value={registry}>
+    <LabelLayout registry={registry} />
     {props.incidents.map((incident) => {
       const visual = visualForIncident(incident);
       const [wx, wz] = world(visual.tile.x, visual.tile.y);
       const building = buildingAt(visual.tile.x, visual.tile.y);
-      const height = building ? BUILDING_PROFILE[building.kind].height : 1;
+      const height = building ? buildingForm(building).height : 1;
       const alert = ALERT_COLORS[incident.severity] ?? '#f07878';
       const where = `${DISTRICT_LABELS[incident.district] ?? incident.district} · ${visual.tile.x},${visual.tile.y}`;
       const what = truncate(visual.spec?.summary ?? incident.summary, 46);
@@ -2946,6 +3013,8 @@ export const IncidentVisuals3D = (props: Props) => (
           )}
           </group>
           <IncidentLabel
+            id={incident.id}
+            priority={SEVERITY_PRIORITY[incident.severity] ?? 0}
             title={truncate(incident.title, 30)}
             subtitle={truncate(status ?? `${where} — ${what}`, 52)}
             color={alert}
@@ -2957,5 +3026,6 @@ export const IncidentVisuals3D = (props: Props) => (
     {props.responseScenes && props.responseScenes.length > 0 && (
       <ResponseVisuals3D scenes={props.responseScenes} />
     )}
-  </>
-);
+  </LabelRegistry.Provider>
+  );
+};
