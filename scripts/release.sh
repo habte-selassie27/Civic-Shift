@@ -28,7 +28,9 @@ for ((i = 1; i <= TRIES; i++)); do
   version="$major.$minor.$patch"
   echo "▶ Uploading version $version (attempt $i of $TRIES)…"
   log=$(mktemp)
-  npx devvit upload --version "$version" 2>&1 | tee "$log"
+  # Uploads run without a terminal on stdin: in practice they fail far less
+  # often that way than from an interactive shell.
+  npx devvit upload --version "$version" </dev/null 2>&1 | tee "$log"
   if grep -q "developers.reddit.com/apps" "$log"; then
     uploaded="$version"; rm -f "$log"; break
   fi
