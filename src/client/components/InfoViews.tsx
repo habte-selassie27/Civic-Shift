@@ -1,3 +1,4 @@
+import { TUTORIAL_STEPS } from './Tutorial';
 import { LIVE_POINTS } from '../../shared/liveScore';
 import { CREW_BALANCE_SLACK, crewById, type CrewId } from '../../shared/crews';
 import { DIVISIONS, divisionById } from '../../shared/season';
@@ -121,6 +122,22 @@ export const HelpView = ({ onReplayTutorial }: { readonly onReplayTutorial: () =
       <button className="btn btn--small" onClick={onReplayTutorial}>
         Replay tutorial
       </button>
+    </div>
+    <div className="button-guide" style={{ marginTop: 12 }}>
+      <strong>What each button does</strong>
+      {TUTORIAL_STEPS.filter((step) => step.items && step.items.length > 0).map((step) => (
+        <details key={step.id} className="button-guide__group">
+          <summary>{step.title}</summary>
+          <dl className="tutorial__legend">
+            {step.items!.map((item) => (
+              <div key={item.label} className="tutorial__legend-row">
+                <dt>{item.label}</dt>
+                <dd>{item.text}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      ))}
     </div>
     <p className="card__hint" style={{ marginTop: 12 }}>
       Incidents have thresholds: partial containment and full stabilization. Dependencies reward fixing a route first.

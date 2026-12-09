@@ -707,6 +707,17 @@ h3 { font-size: 15px; }
 .tutorial__skip:hover { color: var(--text); }
 .tutorial__card h2 { font-size: 18px; line-height: 1.25; }
 .tutorial__card p { font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.tutorial__legend { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.tutorial__legend-row { display: grid; grid-template-columns: minmax(92px, 38%) 1fr; gap: var(--space-2); align-items: baseline; }
+.tutorial__legend dt {
+  font-size: 11px; font-weight: 700; color: var(--text);
+  background: var(--surface-raised); border: 1px solid var(--border-strong);
+  border-radius: 6px; padding: 2px 6px; justify-self: start;
+}
+.tutorial__legend dd { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
+.button-guide { display: flex; flex-direction: column; gap: 6px; }
+.button-guide__group summary { cursor: pointer; font-size: 13px; padding: 4px 0; color: var(--text); }
+.button-guide__group .tutorial__legend { padding: 4px 0 8px; }
 .tutorial__progress { display: flex; gap: 4px; }
 .tutorial__progress span { height: 4px; flex: 1; border-radius: 2px; background: var(--surface-raised); }
 .tutorial__progress span.is-done { background: var(--accent); }

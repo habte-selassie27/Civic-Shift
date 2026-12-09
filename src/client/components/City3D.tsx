@@ -1930,7 +1930,7 @@ export const City3D = (props: City3DProps) => {
           ? 'Camera locked · scroll to zoom · click a building or incident beacon'
           : 'Drag to rotate · right-drag to pan · scroll to zoom · click a building or incident beacon'}
       </div>
-      <div className="map-controls map-controls--top" role="group" aria-label="Camera controls">
+      <div className="map-controls map-controls--top" role="group" aria-label="Camera controls" data-tutorial="mapcontrols">
         <button className="map-control" aria-label="Fit entire city" title="Fit the whole city in view" onClick={() => cameraControlsRef.current?.fitCity()}>⤢</button>
         <button className="map-control" aria-label="Fill panel width" title="Fill the panel width" onClick={() => cameraControlsRef.current?.fillWidth()} style={{ fontWeight: 800, fontSize: 10 }}>↔</button>
         <button className="map-control" aria-label="Reset camera and clear focus" title="Reset view to home and clear district / incident / unit focus" onClick={() => cameraControlsRef.current?.resetCamera()}>⟲</button>

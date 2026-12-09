@@ -1060,7 +1060,7 @@ export const IsoMap = (props: IsoMapProps) => {
             ))}
           </g>
         </svg>
-        <div className="map-controls" role="group" aria-label="Map layout">
+        <div className="map-controls" role="group" aria-label="Map layout" data-tutorial="mapcontrols">
           <button className="map-control" onClick={() => setFlatMap(false)} title="Switch to isometric diamond" aria-label="Isometric diamond">◇</button>
           <button className="map-control" onClick={() => setRotation((value) => (value - 45 + 360) % 360)} title="Rotate left 45°" aria-label="Rotate left">↺</button>
           <button className="map-control" onClick={() => setRotation((value) => (value + 45) % 360)} title="Rotate right 45°" aria-label="Rotate right">↻</button>
@@ -1314,7 +1314,7 @@ export const IsoMap = (props: IsoMapProps) => {
         <div className="map-hint">Drag to rotate · scroll to zoom · click to select</div>
       )}
       {interactive && !compact && (
-        <div className="map-controls" role="group" aria-label="Camera controls">
+        <div className="map-controls" role="group" aria-label="Camera controls" data-tutorial="mapcontrols">
           {onToggleViewMode && (
             <button className="map-control" aria-label="Toggle 2D or 3D city" title="Toggle 2D / 3D" onClick={onToggleViewMode} style={{ fontWeight: 800, fontSize: 12 }}>
               {viewMode === '2d' ? '3D' : '2D'}

@@ -518,7 +518,7 @@ export const App = () => {
           busy={busy}
         />}
 
-        <section className="world-panel" aria-label="City world">
+        <section className="world-panel" aria-label="City world" data-tutorial="map">
           {/* Game-style notification feed: pinned to the map's free top-left
               corner so it never covers the action bar or camera controls. */}
           {(notice || audio.captions.length > 0 || scoreTicker.length > 0) && (
@@ -621,7 +621,7 @@ export const App = () => {
           <div className="world-caption">
             <div className="world-caption__row">
               <strong>{displayScenario.title}</strong>
-              <span className="world-caption__buttons">
+              <span className="world-caption__buttons" data-tutorial="viewbar">
                 <button className="btn btn--primary btn--small" onClick={() => setViewMode((mode) => (mode === '3d' ? '2d' : '3d'))}>
                   {viewMode === '3d' ? 'Switch to 2D map' : 'Switch to 3D city'}
                 </button>

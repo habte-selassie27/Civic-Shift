@@ -489,19 +489,42 @@ describe('client component rendering', () => {
     expect(board).toContain('✓ Fixed');
   });
 
-  it('renders the first-run tutorial with the three-step loop', () => {
+  it('renders the first-run tutorial as a full guided tour of the screen', () => {
     const html = renderToStaticMarkup(<FirstRunTutorial onDone={() => undefined} />);
-    expect(TUTORIAL_STEPS).toHaveLength(3);
-    expect(html).toContain('Step 1 of 3');
-    expect(html).toContain('Pick an incident');
+    expect(TUTORIAL_STEPS.length).toBeGreaterThanOrEqual(10);
+    expect(html).toContain(`Step 1 of ${TUTORIAL_STEPS.length}`);
+    expect(html).toContain('Welcome to Civic Shift');
     expect(html).toContain('Skip tutorial');
     expect(html).toContain('Next');
+    // The loop is still taught in order: pick, act, vote.
+    const order = ['missions', 'actionbar', 'directive'].map((target) => TUTORIAL_STEPS.findIndex((step) => step.target === target));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it('gives every tour target a matching hook in the HUD', () => {
+    const view = makeView();
+    const html = [
+      renderToStaticMarkup(<TopBar view={view} onPanel={() => undefined} muted={false} onToggleMute={() => undefined} />),
+      renderToStaticMarkup(<MissionBoard view={view} selectedId={null} onSelect={() => undefined} onVote={() => undefined} onFocusDistrict={() => undefined} focusedDistrict={null} busy={false} />),
+    ].join('');
+    for (const target of ['status', 'toolbar', 'missions', 'directive']) {
+      expect(html).toContain(`data-tutorial="${target}"`);
+    }
+  });
+
+  it('explains the toolbar and action buttons in the tour', () => {
+    const labels = TUTORIAL_STEPS.flatMap((step) => step.items ?? []).map((item) => item.label).join(' | ');
+    for (const label of ['Report', 'History', 'Standings', 'Daily Rush', 'Join a crew', 'Help', 'Focus city', 'View options', 'Cancel assignment', '1u 2u 3u']) {
+      expect(labels).toContain(label);
+    }
   });
 
   it('offers a tutorial replay from the help drawer', () => {
     const html = renderToStaticMarkup(<HelpView onReplayTutorial={() => undefined} />);
     expect(html).toContain('Replay tutorial');
     expect(html).toContain('How to play');
+    expect(html).toContain('What each button does');
   });
 
   it('keeps the top bar compact in focus mode', () => {

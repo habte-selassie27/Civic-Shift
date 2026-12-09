@@ -87,7 +87,7 @@ export const TopBar = ({
         {view.status === 'open' ? '● Shift live' : '◆ Resolved'}
       </span>
     </div>
-    {!compact && <div className="hud-top__stats">
+    {!compact && <div className="hud-top__stats" data-tutorial="status">
       <ShiftClock startedAt={view.player.shiftStartedAt} closesAt={view.challenge?.closesAt} />
       <span className="hud-stat" title="Incidents resolved or contained today">Shift <b>{view.missions.filter((mission) => mission.completed).length}/{view.missions.length}</b></span>
       <span className="hud-stat">Daily <b>{view.player.dailyScore ?? 0}</b> pts</span>
@@ -118,7 +118,7 @@ export const TopBar = ({
         </span>
       )}
     </div>}
-    <div className="hud-top__actions">
+    <div className="hud-top__actions" data-tutorial="toolbar">
       {!compact && view.presence.length > 0 && (
         <span className="presence-strip" aria-label="Active responders">
           {view.presence.slice(0, 5).map((entry) => (
@@ -356,7 +356,7 @@ export const InspectorPanel = ({
   const unit = unitId ? view.units.find((item) => item.id === unitId) : undefined;
   const vehicle = unitId ? view.vehicles.find((item) => item.id === unitId) : undefined;
   return (
-    <aside className="hud-panel hud-panel--right" aria-label="Inspector">
+    <aside className="hud-panel hud-panel--right" aria-label="Inspector" data-tutorial="inspector">
       <div className="card__head">
         <h2>{incident ? 'Incident' : vehicle ? 'Response unit' : unit ? 'Response unit' : building ? 'Building' : roadKey ? 'Road segment' : 'City inspector'}</h2>
         <span className="card__hint">live state</span>
@@ -706,7 +706,7 @@ export const ActionBar = ({
       </div>
 
       {!preview && (
-      <div className="hud-actionbar__controls">
+      <div className="hud-actionbar__controls" data-tutorial="options">
         <button className="btn btn--small" onClick={() => setAdvanced((value) => !value)}>
           {advanced ? 'Hide options' : 'More options'}
         </button>
