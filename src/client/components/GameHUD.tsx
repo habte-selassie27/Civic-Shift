@@ -7,7 +7,7 @@ import { checkPoolSpend, maxFairAmount, type PoolSpend } from '../../shared/pool
 import { crewById } from '../../shared/crews';
 import { formatRushTime } from '../../shared/rush';
 import { divisionById } from '../../shared/season';
-import { DOCTRINE_LABELS, ROLE_TOOL_LABELS, missionUnitType, supportUnitType } from '../../shared/types';
+import { DAILY_ACTION_POINTS, DOCTRINE_LABELS, ROLE_TOOL_LABELS, missionUnitType, supportUnitType } from '../../shared/types';
 import type { DispatchDoctrine, Mission } from '../../shared/types';
 
 const STAGE_LABELS = {
@@ -105,23 +105,16 @@ export const TopBar = ({
           </span>
         );
       })()}
-      <span className="hud-stat">AP <b>{view.player.actionPoints >= 99 ? '∞' : `${view.player.actionPoints}/${view.player.role === 'Emergency Commander' ? 4 : 3}`}</b></span>
+      <span className="hud-stat">AP <b>{view.player.actionPoints >= 99 ? '∞' : `${view.player.actionPoints}/${DAILY_ACTION_POINTS + (view.player.role === 'Emergency Commander' ? 1 : 0)}`}</b></span>
       {view.unlimitedActions && <span className="pill pill--open" title="QA installation: daily quotas are disabled for testing">QA · unlimited</span>}
-      <span className="hud-stat">Lv <b>{view.player.level}</b> {view.player.role}</span>
-      <span className="hud-stat">XP <b>{view.player.xp}</b></span>
-      <span className="hud-stat">Team <b>{view.resources.team}</b> · Kit <b>{view.resources.kit}</b> · Gen <b>{view.resources.generator}</b></span>
-      <span className="hud-stat"><b>{view.community.participants}</b> responders online</span>
-      <span className={`hud-stat${view.environment.waterStage === 'flooding' || view.environment.waterStage === 'critical' ? ' hud-stat--alert' : ''}`} title="Simulated river level — rises with rain and falls as crews mitigate flooding">
-        River <b>{view.environment.waterStage}</b> {view.environment.waterLevel}%
-      </span>
-      <span className="hud-stat" title={`${view.environment.timeOfDay} · ${view.environment.visibility} visibility · wind ${Math.round(view.environment.wind * 100)}%`}>
-        {view.environment.timeOfDay === 'night' ? '☾' : '☀'} {view.environment.timeOfDay}
-      </span>
+      <span className="hud-stat" title={`Level ${view.player.level} · ${view.player.xp} XP`}>{view.player.role}</span>
       {view.escalationLevel > 0 && (
-        <span className="pill pill--critical">⚠ Escalation {view.escalationLevel}/3</span>
-      )}
-      {view.evolutionLevel > 0 && (
-        <span className="pill pill--closed">Evolving ×{view.evolutionLevel}</span>
+        <span
+          className="pill pill--critical"
+          title={`Incidents nobody has engaged lose ${view.escalationLevel} effective unit${view.escalationLevel === 1 ? '' : 's'}.${view.evolutionLevel > 0 ? ` ${view.evolutionLevel} incident${view.evolutionLevel === 1 ? ' has' : 's have'} hardened.` : ''}`}
+        >
+          ⚠ Escalation {view.escalationLevel}/3
+        </span>
       )}
     </div>}
     <div className="hud-top__actions">
@@ -233,6 +226,8 @@ export const MissionBoard = ({
       <span className="card__hint">{view.missions.filter((mission) => mission.completed).length}/{view.missions.length} resolved</span>
     </div>
     <p className="hud-brief">{view.scenario.tagline}</p>
+    <details className="district-details">
+    <summary>Jump to a district</summary>
     <div className="district-strip" role="group" aria-label="District navigation">
       {DISTRICTS.map((district) => (
         <button
@@ -246,6 +241,7 @@ export const MissionBoard = ({
         </button>
       ))}
     </div>
+    </details>
     <div className="mission-list" data-tutorial="missions">
       {view.missions.map((mission) => {
         const incident = view.incidents.find((item) => item.id === mission.incidentId);
@@ -565,7 +561,7 @@ export const ActionBar = ({
     switch (error) {
       case 'INCIDENT_FULLY_COMMITTED': return 'Crews on the way already cover this incident. Pick another one.';
       case 'NEED_EXCEEDED': return `This incident only needs ${incident.outstanding ?? 0} more unit${incident.outstanding === 1 ? '' : 's'}: sending more would be wasted.${pick}`;
-      case 'POOL_SHARE_USED': return `You have used ${view.pool!.spentByMe[incident.resource]} of your ${units(view.pool!.share[incident.resource])} for today. The rest is for other responders.${pick}`;
+      case 'POOL_SHARE_USED': return `You have used ${view.pool!.spentByMe[incident.resource]} of your ${units(view.pool!.share[incident.resource])} for today. The rest is for other responders. Want to fix the whole city yourself? Try today's Daily Rush.${pick}`;
       case 'RESERVE_PROTECTED': return `The last ${units(view.pool!.reserve[incident.resource])} are held for High and Critical incidents.${pick}`;
       default: return view.resources[incident.resource] > 0
         ? `Only ${units(view.resources[incident.resource])} left in the shared pool.${pick}`

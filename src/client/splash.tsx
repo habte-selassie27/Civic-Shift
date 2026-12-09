@@ -19,20 +19,25 @@ export const Splash = () => {
     };
   }, []);
 
+  const date = new Date(view?.serverNow ?? Date.now()).toLocaleDateString(undefined, {
+    weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
+  });
+  const fixed = view ? view.missions.filter((mission) => mission.completed).length : 0;
+
   return (
     <main className="splash">
+      <p className="splash__date">{date}{view ? ` · Day ${view.dayNumber}` : ''}</p>
       <h1 className="splash__title">CIVIC SHIFT</h1>
-      <p className="splash__tagline">One city. One crisis. One community deciding its future.</p>
+      <p className="splash__tagline">A new city crisis every day. Send crews, fix incidents, climb the board with your community.</p>
 
       {view ? (
         <>
           <div className="splash__crisis">
-            <div className="splash__crisis-meta">
-              Day {view.dayNumber} · {view.cycleId} · {view.community.participants} contributor
-              {view.community.participants === 1 ? '' : 's'} today
-            </div>
             <p className="splash__crisis-title">{view.scenario.title}</p>
-            <p className="splash__tagline">{view.scenario.tagline}</p>
+            <p className="splash__crisis-meta">
+              {fixed}/{view.missions.length} incidents fixed · {view.community.participants} responder
+              {view.community.participants === 1 ? '' : 's'} today
+            </p>
           </div>
           <div className="splash__city">
             <IsoMap
@@ -47,6 +52,13 @@ export const Splash = () => {
               interactive={false}
             />
           </div>
+          {view.player.signedIn && (
+            <div className="splash__stats" aria-label="Your stats">
+              <span><b>{view.player.dailyScore ?? 0}</b> pts today</span>
+              <span><b>{view.myRank != null ? `#${view.myRank}` : '–'}</b> rank</span>
+              <span><b>🔥 {view.player.streak}</b> streak</span>
+            </div>
+          )}
         </>
       ) : (
         <p className="splash__tagline">Loading today’s crisis…</p>
@@ -56,10 +68,11 @@ export const Splash = () => {
         className="btn btn--primary splash__button"
         onClick={(event) => requestExpandedMode(event.nativeEvent, 'game')}
       >
-        {view ? 'Open today’s shift' : 'Play CIVIC SHIFT'}
+        {view && (view.player.dailyScore ?? 0) > 0 ? 'Continue your shift' : 'Start today’s shift'}
       </button>
-      <p className="splash__crisis-meta">
-        {context.username ? `Signed in as ${context.username}` : 'Guest view · sign in to contribute'}
+      <p className="splash__credit">
+        {context.subredditName ? `Daily crisis for r/${context.subredditName}` : 'Daily city crisis'}
+        {context.username ? '' : ' · sign in to play'}
       </p>
     </main>
   );

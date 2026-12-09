@@ -16,18 +16,18 @@ export type TutorialStep = {
 export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     target: 'missions',
-    title: 'Pick one operation',
-    body: 'Every card on the left is an incident in today’s crisis. Click one to select it — the action bar at the bottom switches to that mission. You do not have to fix everything; just push one incident.',
+    title: 'Pick an incident',
+    body: 'Each card is a live incident. Tap one to take it on.',
   },
   {
     target: 'actionbar',
-    title: 'Follow the stage button',
-    body: 'The action bar shows one big “YOUR NEXT STEP” button. Just press it: inspect, send a unit, finish the response, then repair. Optional boosts are hidden under “More options”.',
+    title: 'Press your next step',
+    body: 'One button walks you through it: inspect, send crews, repair. You have enough actions to fix every incident today.',
   },
   {
     target: 'directive',
     title: 'Cast your vote',
-    body: 'Choose a community directive at the bottom of the mission board. You can change your vote any time, and the winning option adds +2 units when the shift resolves. That is your whole shift: pick a mission, work its stage, vote.',
+    body: 'Vote on tonight’s city plan. The winner adds +2 units for everyone.',
   },
 ];
 

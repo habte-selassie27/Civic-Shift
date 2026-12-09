@@ -1890,6 +1890,8 @@ export const IncidentVisuals2D = (props: Props) => (
 
       const where = `${DISTRICT_LABELS[incident.district] ?? incident.district} · ${visual.tile.x},${visual.tile.y}`;
       const what = truncate(visual.spec?.summary ?? incident.summary, 48);
+      const label = truncate(incident.title, 22);
+      const labelHalf = 8 + label.length * 2.15;
       return (
         <g key={`incident-view-${incident.id}`}>
           <g
@@ -1908,14 +1910,13 @@ export const IncidentVisuals2D = (props: Props) => (
             />
             {effect}
           </g>
-          <g className="incident-label" transform={`translate(${screen.x} ${screen.y - 50})`}>
-            <rect x={-72} y={-15} width={144} height={28} rx={4} fill="rgba(8,16,24,0.92)" stroke={alert} strokeWidth="1.1" />
-            <rect x={-72} y={-15} width={4} height={28} fill={alert} />
-            <text x={-64} y={-5} fill={alert} fontSize="7.5" fontWeight="800">
-              {truncate(incident.title, 26)}
-            </text>
-            <text x={-64} y={6} fill="#c9d6dc" fontSize="6">
-              {truncate(`${where} — ${what}`, 34)}
+          {/* One short line per incident keeps ten labels readable; the
+              district and details are in the inspector and the tooltip. */}
+          <g className="incident-label" transform={`translate(${screen.x} ${screen.y - 46})`}>
+            <title>{`${incident.title}: ${where}. ${what}`}</title>
+            <rect x={-labelHalf} y={-8} width={labelHalf * 2} height={15} rx={7.5} fill="rgba(8,16,24,0.9)" stroke={alert} strokeWidth="1" />
+            <text x={0} y={2.6} textAnchor="middle" fill="#eef4f7" fontSize="7.5" fontWeight="750">
+              {label}
             </text>
           </g>
         </g>

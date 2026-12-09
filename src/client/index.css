@@ -405,6 +405,9 @@ h3 { font-size: 15px; }
 
 /* --- Living city upgrade --- */
 .map-controls { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 3; }
+/* 2D: many buttons; wrap into extra columns instead of running past the map's bottom edge. */
+.map-controls:not(.map-controls--top) { top: 10px; display: grid; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 34px); align-content: end; pointer-events: none; }
+.map-controls:not(.map-controls--top) > * { pointer-events: auto; }
 .map-controls--top { top: 10px; bottom: auto; }
 .map-control {
   width: 34px; height: 34px; border-radius: 9px;
@@ -859,3 +862,54 @@ button.game-feed__item { pointer-events: auto; cursor: pointer; }
 .season-divisions li { display: grid; gap: 2px; padding: 6px 8px; border: 1px solid var(--border, #2c3a44); border-radius: var(--radius-sm, 6px); font-size: 12px; }
 .season-divisions li.is-mine { border-color: #f2c94c; }
 .season-divisions small { color: var(--text-muted); font-size: 10px; }
+
+/* End of shift: one result card with clear next steps. */
+.shift-done__scrim {
+  position: fixed; inset: 0; z-index: 60;
+  display: grid; place-items: center; padding: var(--space-3);
+  background: rgba(6, 11, 16, 0.72);
+  animation: shift-done-in 220ms ease-out;
+}
+.shift-done {
+  width: min(400px, 100%); max-height: calc(100dvh - 24px); overflow-y: auto;
+  display: grid; gap: var(--space-3); text-align: center;
+  padding: var(--space-4);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  background: linear-gradient(160deg, #213848, #111d28 70%);
+  box-shadow: var(--shadow-float);
+}
+.shift-done__eyebrow { color: var(--text-muted); font-size: 12px; letter-spacing: 0.06em; }
+.shift-done h2 { font-size: 26px; color: var(--accent-strong); letter-spacing: 0.02em; }
+.shift-done__grid { font-size: 22px; letter-spacing: 2px; line-height: 1.2; word-break: break-all; }
+.shift-done__city { color: var(--text-secondary); font-size: 13px; }
+.shift-done__stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
+.shift-done__stats div {
+  display: grid; gap: 2px; padding: var(--space-2);
+  background: rgba(10, 18, 28, 0.6); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.shift-done__stats strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.shift-done__stats span { font-size: 11px; color: var(--text-muted); }
+.shift-done__team { font-size: 13px; color: var(--text-secondary); }
+.shift-done__actions { display: grid; gap: var(--space-2); }
+.shift-done__actions .btn { width: 100%; min-height: 44px; font-size: 14px; }
+.shift-done__next { font-size: 12px; color: var(--text-muted); }
+.shift-done__close { justify-self: center; }
+.shift-done__reopen {
+  position: fixed; right: 14px; top: 64px; z-index: 40;
+  box-shadow: var(--shadow-float);
+}
+@keyframes shift-done-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .shift-done__scrim { animation: none; } }
+.splash__date { font-size: 12px; color: var(--text-muted); letter-spacing: 0.08em; text-transform: uppercase; }
+.splash__stats { display: flex; gap: var(--space-3); font-size: 12px; color: var(--text-secondary); }
+.splash__stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+.splash__credit { font-size: 11px; color: var(--text-muted); }
+/* Inline post previews are short: keep the whole splash in view. */
+@media (max-height: 600px) {
+  .splash { gap: var(--space-2); padding: var(--space-3); min-height: 100dvh; }
+  .splash__title { font-size: 24px; }
+  .splash__city { max-width: 240px; }
+}
+@media (max-height: 440px) { .splash__city { display: none; } }
+.district-details > summary { cursor: pointer; font-size: 12px; color: var(--text-muted); padding: 4px 0; }
+.district-details[open] > summary { margin-bottom: var(--space-2); }
