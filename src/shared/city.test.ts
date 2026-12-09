@@ -2,20 +2,26 @@ import { describe, expect, it } from 'vitest';
 import { CITY, DISTRICTS, buildingAt, districtCenter } from './city';
 import { DEPOT, findRoute, isRoad } from './routing';
 import { SCENARIO_BY_ID } from './scenarios';
+import { buildRoadGraph, nodeIdFor } from './world/road-graph';
 
 describe('expanded city map', () => {
   it('is a large, structured urban map', () => {
-    expect(CITY.width).toBe(20);
+    // 20 original columns plus 4 new ones on each side (+40% width).
+    expect(CITY.minX).toBe(-4);
+    expect(CITY.maxX).toBe(23);
+    expect(CITY.width).toBe(28);
     expect(CITY.height).toBe(20);
-    expect(CITY.tiles).toHaveLength(400);
+    expect(CITY.tiles).toHaveLength(28 * 20);
     expect(CITY.buildings.length).toBeGreaterThanOrEqual(100);
     expect(CITY.roads.length).toBeGreaterThan(60);
   });
 
-  it('contains ten distinct districts', () => {
-    expect(DISTRICTS).toHaveLength(10);
+  it('contains twelve distinct districts, including the two new quarters', () => {
+    expect(DISTRICTS).toHaveLength(12);
     const represented = new Set(CITY.buildings.map((building) => building.district));
-    expect(represented.size).toBeGreaterThanOrEqual(8);
+    expect(represented.size).toBeGreaterThanOrEqual(10);
+    expect(represented.has('commercial')).toBe(true);
+    expect(represented.has('transit')).toBe(true);
   });
 
   it('gives every building a unique id, district and meaningful data', () => {
@@ -71,11 +77,41 @@ describe('expanded city map', () => {
     expect(CITY.tiles.some((tile) => tile.terrain === 'bridge')).toBe(true);
   });
 
+  it('connects the new quarters and every bridge to the core road network', () => {
+    const graph = buildRoadGraph();
+    const reach = new Set<string>([nodeIdFor(DEPOT.x, DEPOT.y)]);
+    const queue = [nodeIdFor(DEPOT.x, DEPOT.y)];
+    const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+    while (queue.length > 0) {
+      for (const next of byId.get(queue.shift()!)!.edges) {
+        if (!reach.has(next)) { reach.add(next); queue.push(next); }
+      }
+    }
+    for (const road of CITY.roads) expect(reach.has(nodeIdFor(road.x, road.y)), `${road.x},${road.y}`).toBe(true);
+    expect(CITY.roads.some((road) => road.x < 0)).toBe(true);
+    expect(CITY.roads.some((road) => road.x > 19)).toBe(true);
+  });
+
+  it('gives every road a class and keeps a clear hierarchy', () => {
+    for (const road of CITY.roads) expect(road.road).toBeDefined();
+    const classes = new Set(CITY.roads.map((road) => road.road));
+    for (const kind of ['avenue', 'street', 'local', 'service', 'bridge'] as const) expect(classes.has(kind)).toBe(true);
+    for (const tile of CITY.tiles) if (tile.terrain !== 'road' && tile.terrain !== 'bridge') expect(tile.road).toBeUndefined();
+  });
+
+  it('puts every building in the new quarters next to a road', () => {
+    const roads = new Set(CITY.roads.map((road) => `${road.x},${road.y}`));
+    for (const building of CITY.buildings.filter((b) => b.x < 0 || b.x > 19)) {
+      const touches = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => roads.has(`${building.x + dx!},${building.y + dy!}`));
+      expect(touches, building.id).toBe(true);
+    }
+  });
+
   it('computes district centres for camera focus', () => {
     for (const district of DISTRICTS) {
       const centre = districtCenter(district.id);
-      expect(centre.x).toBeGreaterThanOrEqual(0);
-      expect(centre.x).toBeLessThanOrEqual(CITY.width);
+      expect(centre.x).toBeGreaterThanOrEqual(CITY.minX);
+      expect(centre.x).toBeLessThanOrEqual(CITY.maxX);
     }
   });
 });

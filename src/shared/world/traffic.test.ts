@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CITY } from '../city';
 import { CITY_GRAPH, nodeById, roadKeyFor } from './road-graph';
 import {
   createTrafficRoutes,
@@ -71,8 +72,8 @@ describe('ambient traffic simulation', () => {
     expect(poses).toEqual(again);
     expect(poses.length).toBe(routes.length);
     for (const pose of poses) {
-      expect(pose.x).toBeGreaterThanOrEqual(0);
-      expect(pose.x).toBeLessThanOrEqual(19);
+      expect(pose.x).toBeGreaterThanOrEqual(CITY.minX);
+      expect(pose.x).toBeLessThanOrEqual(CITY.maxX);
       expect(pose.y).toBeGreaterThanOrEqual(0);
       expect(pose.y).toBeLessThanOrEqual(19);
       expect(Number.isFinite(pose.orientation)).toBe(true);

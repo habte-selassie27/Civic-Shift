@@ -1,4 +1,5 @@
 import { CITY } from './city';
+import { crossesMedian } from './world/road-graph';
 
 export type GridPoint = { readonly x: number; readonly y: number };
 
@@ -10,8 +11,9 @@ export const DEPOT: GridPoint = { x: 8, y: 5 };
 
 const roadTiles = CITY.roads.filter((tile) => tile.terrain === 'road' || tile.terrain === 'bridge');
 
-export const isRoad = (x: number, y: number): boolean =>
-  roadTiles.some((tile) => tile.x === x && tile.y === y);
+const roadSet = new Set(roadTiles.map((tile) => key(tile)));
+
+export const isRoad = (x: number, y: number): boolean => roadSet.has(`${x},${y}`);
 
 /** Nearest usable road tile to a target building tile. */
 export const nearestRoad = (
@@ -34,7 +36,10 @@ const neighbours = (point: GridPoint, blocked: ReadonlySet<string>): GridPoint[]
     { x: point.x, y: point.y - 1 },
   ];
   return candidates.filter(
-    (candidate) => isRoad(candidate.x, candidate.y) && !blocked.has(key(candidate)),
+    (candidate) =>
+      isRoad(candidate.x, candidate.y) &&
+      !blocked.has(key(candidate)) &&
+      !crossesMedian(isRoad, point.x, point.y, candidate.x - point.x, candidate.y - point.y),
   );
 };
 

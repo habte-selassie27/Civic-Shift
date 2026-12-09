@@ -267,13 +267,13 @@ export const trafficPosesAt = (
     // Lane offset perpendicular to travel direction (in tile coordinates).
     const magnitude = Math.max(0.001, Math.hypot(dx, dy));
     const laneShift = 0.11 * route.lane;
-    const clamp = (value: number, max: number): number => Math.max(0, Math.min(max, value));
+    const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
     return {
       id: route.id,
       kind: route.kind,
       color: route.color,
-      x: clamp(start.x + dx * progress - (dy / magnitude) * laneShift, CITY.width - 1),
-      y: clamp(start.y + dy * progress + (dx / magnitude) * laneShift, CITY.height - 1),
+      x: clamp(start.x + dx * progress - (dy / magnitude) * laneShift, CITY.minX, CITY.maxX),
+      y: clamp(start.y + dy * progress + (dx / magnitude) * laneShift, 0, CITY.height - 1),
       orientation,
       stopped,
       slowing,
@@ -297,7 +297,7 @@ export const trafficPosesAt = (
       if (forward <= 0) continue;
       poses[i] = {
         ...current,
-        x: Math.max(0, current.x - Math.cos(current.orientation) * (0.55 - distance)),
+        x: Math.max(CITY.minX, current.x - Math.cos(current.orientation) * (0.55 - distance)),
         y: Math.max(0, current.y - Math.sin(current.orientation) * (0.55 - distance)),
         stopped: true,
         slowing: true,

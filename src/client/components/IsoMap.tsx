@@ -757,7 +757,7 @@ export const IsoMap = (props: IsoMapProps) => {
 
   // ---- selections ----
   const selectedIncident = incidents.find((incident) => incident.id === selectedId);
-  const route = selectedIncident ? findRoute({ x: CITY.width / 2, y: CITY.height / 2 }, selectedIncident.tile) : [];
+  const route = selectedIncident ? findRoute({ x: (CITY.minX + CITY.maxX) / 2, y: CITY.height / 2 }, selectedIncident.tile) : [];
   const incidentRoutePoints = route.map((point) => { const s = tileToScreen(point.x, point.y); return `${s.x},${s.y - 10}`; }).join(' ');
   const selectedVehicle = vehicles.find((v) => v.id === selectedVehicleId) ?? null;
   const vehicleRoutePoints = selectedVehicle ? routeScreenPoints(selectedVehicle, CITY_GRAPH).map((p) => `${p.x},${p.y}`).join(' ') : '';
@@ -888,9 +888,9 @@ export const IsoMap = (props: IsoMapProps) => {
   // ---- Square (top-down) city layout ----
   const FLAT_TILE = 28;
   const flatBounds = {
-    minX: 0,
+    minX: CITY.minX * FLAT_TILE,
     minY: 0,
-    maxX: CITY.width * FLAT_TILE,
+    maxX: (CITY.maxX + 1) * FLAT_TILE,
     maxY: CITY.height * FLAT_TILE,
   };
   const flatFit = fitCityToViewport(flatBounds, size, { margin: compact ? 12 : 20 });

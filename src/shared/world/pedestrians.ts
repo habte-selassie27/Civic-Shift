@@ -11,6 +11,7 @@ import { hashString } from '../daily';
 import { CITY, type CityBuilding } from '../city';
 import { CITY_GRAPH, findPath, nearestRoadNode, type GridPoint, type RoadGraph } from './road-graph';
 import { segmentOrientation } from './vehicles';
+import { pavementOffset } from './streetscape';
 
 export type PedestrianKind = 'resident' | 'worker' | 'student' | 'medical' | 'shopper' | 'responder';
 export type PedestrianActivity = 'walking' | 'waiting' | 'gathering' | 'evacuating';
@@ -209,10 +210,16 @@ export const pedestrianPosesAt = (
     const rawY = start.y + (end.y - start.y) * progress;
     const segmentDx = (end.x - start.x) * (returning ? -1 : 1);
     const segmentDy = (end.y - start.y) * (returning ? -1 : 1);
-    const segmentLen = Math.max(0.001, Math.hypot(segmentDx, segmentDy));
-    const laneOffset = 0.42 * route.side;
-    const x = rawX + (-segmentDy / segmentLen) * laneOffset;
-    const y = rawY + (segmentDx / segmentLen) * laneOffset;
+    // Keep to the outer pavement (never the median of a dual carriageway).
+    // `side` is relative to the walking direction; turn it into east/south (+1)
+    // or west/north (-1) for the shared streetscape.
+    const travel: 'h' | 'v' = Math.abs(segmentDx) >= Math.abs(segmentDy) ? 'h' : 'v';
+    const absolute: 1 | -1 = travel === 'h'
+      ? (Math.sign(segmentDx || 1) * route.side > 0 ? 1 : -1)
+      : (-Math.sign(segmentDy || 1) * route.side > 0 ? 1 : -1);
+    const offset = pavementOffset(Math.round(rawX), Math.round(rawY), travel, absolute);
+    const x = travel === 'v' ? rawX + offset : rawX;
+    const y = travel === 'h' ? rawY + offset : rawY;
 
     return {
       id: route.id,

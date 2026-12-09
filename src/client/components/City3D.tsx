@@ -105,11 +105,13 @@ export const cityCenterPoint = (): THREE.Vector3 => {
 /** Grass/ground plane under the city: sized to the city footprint and centred
  *  on it (it used to be a fixed 14x14 plane parked at the world origin, which
  *  stuck out past the map and got cropped by the camera fit). */
-export const groundPlane = (): { size: number; cx: number; cz: number } => {
+export const groundPlane = (): { width: number; depth: number; cx: number; cz: number } => {
   const span = citySpan();
-  if (!span) return { size: 14, cx: 0, cz: 0 };
+  if (!span) return { width: 14, depth: 14, cx: 0, cz: 0 };
+  // The widened city is a rectangle (28 x 20 tiles), so the ground is too.
   return {
-    size: Math.max(span.maxX - span.minX, span.maxZ - span.minZ) + SCALE * 1.24,
+    width: span.maxX - span.minX + SCALE * 1.24,
+    depth: span.maxZ - span.minZ + SCALE * 1.24,
     cx: (span.minX + span.maxX) / 2,
     cz: (span.minZ + span.maxZ) / 2,
   };
@@ -1823,7 +1825,7 @@ const CityWorld = ({
         color={night ? '#9fb6d8' : '#fff0d6'}
       />
       <mesh rotation={[-Math.PI / 2, 0, 0]} receiveShadow position={[groundPlane().cx, -0.08, groundPlane().cz]}>
-        <planeGeometry args={[groundPlane().size, groundPlane().size]} />
+        <planeGeometry args={[groundPlane().width, groundPlane().depth]} />
         <meshStandardMaterial color={night ? '#1c2b35' : '#3d6049'} roughness={1} />
       </mesh>
       {CITY.tiles.map((tile) => {

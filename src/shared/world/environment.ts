@@ -12,7 +12,7 @@ import type { Weather } from '../types';
 import type { TownState } from '../types';
 import { hashString } from '../daily';
 import { SCENARIO_BY_ID } from '../scenarios';
-import { CITY } from '../city';
+import { CITY, RIVER_X } from '../city';
 import { blockedRoadKeys, roadKeyFor, type GridPoint } from './road-graph';
 
 export type WaterStage = 'normal' | 'elevated' | 'high' | 'flooding' | 'critical';
@@ -160,11 +160,13 @@ export const floodedRoadKeysAt = (level: number, incidents: readonly Environment
 
   const maxDistance = stage === 'critical' ? 6 : 3;
   const limit = stage === 'critical' ? 18 : 8;
+  // The river runs down column x = 1; roads on both banks flood, nearest first.
+  const fromRiver = (x: number): number => Math.abs(x - RIVER_X);
   return CITY.roads
     .filter((road) => road.terrain !== 'bridge')
-    .filter((road) => road.x - 1 <= maxDistance)
+    .filter((road) => fromRiver(road.x) <= maxDistance)
     .filter((road) => !protectedKeys.has(roadKeyFor(road.x, road.y)))
-    .sort((a, b) => a.x - b.x || a.y - b.y)
+    .sort((a, b) => fromRiver(a.x) - fromRiver(b.x) || a.x - b.x || a.y - b.y)
     .slice(0, limit)
     .map((road) => roadKeyFor(road.x, road.y));
 };

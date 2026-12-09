@@ -51,8 +51,8 @@ describe('computeCityBounds', () => {
   it('accounts for extreme edge objects', () => {
     const b = computeCityBounds(CITY);
     // corners of the grid are included with half-tile padding
-    const topLeft = tileToScreen(0, 0);
-    const bottomRight = tileToScreen(CITY.width - 1, CITY.height - 1);
+    const topLeft = tileToScreen(CITY.minX, 0);
+    const bottomRight = tileToScreen(CITY.maxX, CITY.height - 1);
     expect(topLeft.y - 7.5).toBeGreaterThanOrEqual(b.minY - 1e-6);
     expect(bottomRight.y + 7.5).toBeLessThanOrEqual(b.maxY + 1e-6);
     expect(Number.isFinite(b.minX)).toBe(true);

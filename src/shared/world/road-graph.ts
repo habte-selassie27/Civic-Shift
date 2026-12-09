@@ -49,6 +49,29 @@ const ORTHOGONAL: readonly GridPoint[] = [
   { x: 0, y: -1 },
 ];
 
+/**
+ * True when stepping from (x, y) by (dx, dy) would cut across the median of a
+ * dual carriageway: two parallel roads side by side, where the step is not
+ * along a real road on that axis. Such pairs only connect at junctions.
+ */
+export const crossesMedian = (
+  isRoadTile: (x: number, y: number) => boolean,
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+): boolean => {
+  const run = (sx: number, sy: number): number => {
+    let length = 1;
+    for (let step = 1; isRoadTile(sx + dx * step, sy + dy * step); step += 1) length += 1;
+    for (let step = 1; isRoadTile(sx - dx * step, sy - dy * step); step += 1) length += 1;
+    return length;
+  };
+  // Fewer than three tiles in a row along the step is the width of the
+  // carriageway pair, not a road running that way.
+  return run(x, y) < 3;
+};
+
 /** Build the full road graph from city data. */
 export const buildRoadGraph = (city: CityMap = CITY): RoadGraph => {
   const roadTiles = city.roads;
@@ -56,8 +79,8 @@ export const buildRoadGraph = (city: CityMap = CITY): RoadGraph => {
     const tile = roadTiles.find((t) => t.x === x && t.y === y);
     return tile?.terrain === 'bridge' ? 'bridge' : 'road';
   };
-  const isRoadTile = (x: number, y: number): boolean =>
-    roadTiles.some((t) => t.x === x && t.y === y);
+  const roadSet = new Set(roadTiles.map((t) => roadKeyFor(t.x, t.y)));
+  const isRoadTile = (x: number, y: number): boolean => roadSet.has(roadKeyFor(x, y));
 
   const ids = new Set(roadTiles.map((t) => nodeIdFor(t.x, t.y)));
   const edges: RoadEdge[] = [];
@@ -69,6 +92,7 @@ export const buildRoadGraph = (city: CityMap = CITY): RoadGraph => {
       const nx = tile.x + dir.x;
       const ny = tile.y + dir.y;
       if (!isRoadTile(nx, ny)) continue;
+      if (crossesMedian(isRoadTile, tile.x, tile.y, dir.x, dir.y)) continue;
       const b = nodeIdFor(nx, ny);
       const lo = a < b ? a : b;
       const hi = a < b ? b : a;

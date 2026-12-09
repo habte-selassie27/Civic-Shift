@@ -4,11 +4,20 @@ import type {
   DistrictId,
 } from './types';
 
+/**
+ * Road hierarchy. Avenues are the wide main routes, streets connect
+ * neighbourhoods, local streets serve single blocks and service roads run
+ * through industrial and utility land. Bridges cross the river.
+ */
+export type RoadClass = 'avenue' | 'street' | 'local' | 'service' | 'bridge';
+
 export type CityTile = {
   readonly x: number;
   readonly y: number;
   readonly terrain: 'grass' | 'water' | 'road' | 'bridge' | 'park' | 'plaza';
   readonly district: DistrictId;
+  /** Set on road and bridge tiles only. */
+  readonly road?: RoadClass;
 };
 
 export type CityBuilding = {
@@ -32,6 +41,11 @@ export type CityDistrict = {
 };
 
 export type CityMap = {
+  /** Lowest tile x. The city grew west of the original grid, so this is negative. */
+  readonly minX: number;
+  /** Highest tile x (inclusive). */
+  readonly maxX: number;
+  /** Number of tile columns (maxX - minX + 1). */
   readonly width: number;
   readonly height: number;
   readonly tiles: readonly CityTile[];
@@ -51,9 +65,19 @@ export const DISTRICTS: readonly CityDistrict[] = [
   { id: 'water', name: 'Water District', color: '#72b7d6', description: 'Reservoir, treatment plant and pumps.' },
   { id: 'transport', name: 'Transport District', color: '#9aa9b5', description: 'Terminals, rail and freight routes.' },
   { id: 'green', name: 'Green District', color: '#79b288', description: 'Parks, forest and recreation areas.' },
+  { id: 'commercial', name: 'West Market Quarter', color: '#d9a56f', description: 'Markets, shops and homes across the river.' },
+  { id: 'transit', name: 'East Rail Yards', color: '#8fa1b3', description: 'Rail sidings, freight depots and workshops.' },
 ];
 
-const WIDTH = 20;
+/**
+ * The original 20-column grid spans x = 0..19. The city was widened by 20%
+ * on each side (four columns) so existing coordinates, building ids and
+ * stored state stay valid: the new west quarter uses negative x.
+ */
+const CORE_WIDTH = 20;
+const EXPANSION = 4;
+const MIN_X = -EXPANSION;
+const MAX_X = CORE_WIDTH - 1 + EXPANSION;
 const HEIGHT = 20;
 
 const hash = (seed: string): number => {
@@ -66,6 +90,8 @@ const hash = (seed: string): number => {
 };
 
 const districtAt = (x: number, y: number): DistrictId => {
+  if (x < 0) return 'commercial';
+  if (x >= CORE_WIDTH) return 'transit';
   if (x <= 3 && y >= 14) return 'water';
   if (x <= 1) return 'riverside';
   if (y <= 4 && x >= 4 && x <= 8) return 'green';
@@ -79,17 +105,53 @@ const districtAt = (x: number, y: number): DistrictId => {
   return 'riverside';
 };
 
-const isRiver = (x: number): boolean => x === 1;
+/** The river runs down this tile column; bridges cross it at BRIDGE_ROWS. */
+export const RIVER_X = 1;
+export const BRIDGE_ROWS: ReadonlySet<number> = new Set([4, 10, 16]);
 
-const isBridge = (x: number, y: number): boolean =>
-  x === 1 && (y === 4 || y === 10 || y === 16);
+const isRiver = (x: number): boolean => x === RIVER_X;
 
-const isRoad = (x: number, y: number): boolean => {
-  if (isRiver(x)) return isBridge(x, y);
-  const main = x === 3 || x === 8 || x === 14 || y === 5 || y === 12 || y === 17;
-  const secondary = x % 4 === 0 || y % 4 === 0;
-  return main || secondary;
+const isBridge = (x: number, y: number): boolean => x === RIVER_X && BRIDGE_ROWS.has(y);
+
+const AVENUE_COLUMNS = new Set([3, 8, 14]);
+const AVENUE_ROWS = new Set([5, 12, 17]);
+/** West quarter: one north-south street and short cross streets to the riverside road. */
+const WEST_STREET_X = -3;
+const WEST_ROWS = new Set([1, 4, 7, 10, 13, 16]);
+/** East rail yards: one north-south street, the avenues run through, plus dead-end yard lanes. */
+const EAST_STREET_X = 21;
+const EAST_LINK_ROWS = new Set([8]);
+const EAST_YARD_LANES = new Set([2, 10, 15]);
+
+const westRoad = (x: number, y: number): RoadClass | null => {
+  if (x === WEST_STREET_X) return 'street';
+  // Rows that meet a bridge carry more traffic than the other cross streets.
+  if (x > WEST_STREET_X && WEST_ROWS.has(y)) return BRIDGE_ROWS.has(y) ? 'street' : 'local';
+  return null;
 };
+
+const eastRoad = (x: number, y: number): RoadClass | null => {
+  if (AVENUE_ROWS.has(y)) return 'avenue';
+  if (x === EAST_STREET_X) return 'street';
+  if (x < EAST_STREET_X && EAST_LINK_ROWS.has(y)) return 'street';
+  if (x > EAST_STREET_X && EAST_YARD_LANES.has(y)) return 'service';
+  return null;
+};
+
+const SERVICE_DISTRICTS = new Set<DistrictId>(['industrial', 'energy', 'water', 'transport']);
+
+/** Road class of a tile, or null when the tile is not a road. */
+const roadClassAt = (x: number, y: number): RoadClass | null => {
+  if (x < 0) return westRoad(x, y);
+  if (x >= CORE_WIDTH) return eastRoad(x, y);
+  if (isRiver(x)) return isBridge(x, y) ? 'bridge' : null;
+  // Links the middle bridge to the avenue east of the river (it used to end on grass).
+  if (x === 2 && y === 10) return 'local';
+  if (AVENUE_COLUMNS.has(x) || AVENUE_ROWS.has(y)) return 'avenue';
+  if (x % 4 === 0 || y % 4 === 0) return SERVICE_DISTRICTS.has(districtAt(x, y)) ? 'service' : 'street';
+  return null;
+};
+
 
 const BUILDING_POOL: Record<DistrictId, readonly BuildingKind[]> = {
   downtown: ['office', 'office', 'hotel', 'shop', 'restaurant', 'tower'],
@@ -102,8 +164,8 @@ const BUILDING_POOL: Record<DistrictId, readonly BuildingKind[]> = {
   water: ['water_plant', 'reservoir', 'pump', 'warehouse'],
   transport: ['bus_terminal', 'rail_station', 'logistics', 'warehouse'],
   green: ['park', 'forest', 'recreation', 'community'],
-  commercial: ['shop', 'office', 'restaurant'],
-  transit: ['bus_terminal', 'rail_station', 'logistics'],
+  commercial: ['shop', 'market', 'restaurant', 'apartment', 'home', 'shop', 'school', 'home'],
+  transit: ['rail_station', 'logistics', 'warehouse', 'factory', 'warehouse', 'bus_terminal'],
 };
 
 /** District-specific objective chains; each scenario mission inherits its district chain. */
@@ -242,25 +304,34 @@ const buildMap = (): CityMap => {
   const buildings: CityBuilding[] = [];
 
   for (let y = 0; y < HEIGHT; y += 1) {
-    for (let x = 0; x < WIDTH; x += 1) {
+    for (let x = MIN_X; x <= MAX_X; x += 1) {
       const district = districtAt(x, y);
+      const road = roadClassAt(x, y);
       let terrain: CityTile['terrain'] = 'grass';
       if (isRiver(x) && !isBridge(x, y)) terrain = 'water';
       else if (isBridge(x, y)) terrain = 'bridge';
-      else if (isRoad(x, y)) terrain = 'road';
+      else if (road) terrain = 'road';
       else if (district === 'green' && hash(`g:${x}:${y}`) % 3 === 0) terrain = 'park';
       else if (x === 10 && y === 14) terrain = 'plaza';
-      const tile: CityTile = { x, y, terrain, district };
+      // West Market Quarter: a market square and a small neighbourhood park.
+      else if ((x === -2 && y === 8) || (x === -1 && y === 8)) terrain = 'plaza';
+      else if (x === -2 && y === 14) terrain = 'park';
+      const tile: CityTile = road ? { x, y, terrain, district, road } : { x, y, terrain, district };
       tiles.push(tile);
       if (terrain === 'road' || terrain === 'bridge') roads.push(tile);
 
       if (terrain !== 'grass' || hash(`b:${x}:${y}`) % 100 > 72) continue;
+      // New quarters only build where a road reaches the lot. (The original
+      // grid keeps its layout so stored building ids stay valid.)
+      const expansion = x < 0 || x >= CORE_WIDTH;
+      if (expansion && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => roadClassAt(x + dx!, y + dy!) !== null)) continue;
       const pool = BUILDING_POOL[district];
       const kind = pool[hash(`k:${x}:${y}`) % pool.length]!;
       const seed = hash(`s:${x}:${y}`);
       buildings.push({
         id: `b-${x}-${y}`,
-        name: `${NAMES[kind]} ${x + 1}${String.fromCharCode(65 + (y % 26))}`,
+        // West-quarter columns are negative; name them W1..W4 instead of "-3".
+        name: `${NAMES[kind]} ${x < 0 ? `W${-x}` : x + 1}${String.fromCharCode(65 + (y % 26))}`,
         kind,
         district,
         x,
@@ -316,7 +387,7 @@ const buildMap = (): CityMap => {
     }
   }
 
-  return { width: WIDTH, height: HEIGHT, tiles, buildings, roads, districts: DISTRICTS };
+  return { minX: MIN_X, maxX: MAX_X, width: MAX_X - MIN_X + 1, height: HEIGHT, tiles, buildings, roads, districts: DISTRICTS };
 };
 
 export const CITY: CityMap = buildMap();
